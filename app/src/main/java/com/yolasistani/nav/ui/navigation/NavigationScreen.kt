@@ -28,14 +28,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -76,7 +72,6 @@ import com.yolasistani.nav.ui.components.VehicleMarkerState
 import com.yolasistani.nav.ui.theme.NavCardDay
 import com.yolasistani.nav.ui.theme.NavCardNight
 import com.yolasistani.nav.ui.theme.NavOnCard
-import com.yolasistani.nav.ui.theme.NavOnCardMuted
 import com.yolasistani.nav.ui.theme.NavWarningBg
 import com.yolasistani.nav.ui.theme.NavWarningText
 import com.yolasistani.nav.ui.theme.RouteSafeBlue
@@ -193,38 +188,38 @@ fun NavigationScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // ---------- ÜST: yüksek kontrastlı dönüş yönlendirmesi ----------
+            // ---------- ÜST: kompakt dönüş yönlendirme çubuğu ----------
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 12.dp)
-                    .padding(top = 6.dp)
+                    .padding(top = 4.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = if (darkTheme) NavCardNight else NavCardDay,
-                    shadowElevation = 10.dp,
+                    shadowElevation = 8.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(64.dp)
+                                .size(42.dp)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             ManeuverIcon(
                                 maneuver = state.nextManeuver,
-                                modifier = Modifier.size(44.dp),
+                                modifier = Modifier.size(26.dp),
                                 tint = NavOnCard
                             )
                         }
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             val distanceText = if (state.nextManeuver == ManeuverType.ARRIVE) {
                                 "Hedef"
@@ -233,26 +228,18 @@ fun NavigationScreen(
                             }
                             Text(
                                 text = distanceText,
-                                style = MaterialTheme.typography.headlineMedium,
+                                style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = NavOnCard
+                                color = NavOnCard,
+                                maxLines = 1
                             )
                             Text(
                                 text = state.nextInstruction,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = NavOnCard,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NavOnCard.copy(alpha = 0.92f),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (state.nextRoadName.isNotBlank()) {
-                                Text(
-                                    text = state.nextRoadName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = NavOnCardMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                         }
                         IconButton(onClick = exitNavigation) {
                             Icon(
@@ -329,11 +316,11 @@ fun NavigationScreen(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // ---------- ALT: kalan süre, ETA, hız, hız limiti ve kontroller ----------
+            // ---------- ALT: yalnızca kalan süre, kalan mesafe, varış, hız ve hız limiti ----------
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 12.dp,
+                shadowElevation = 10.dp,
                 tonalElevation = 1.dp,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -341,16 +328,7 @@ fun NavigationScreen(
                     .padding(horizontal = 10.dp)
                     .padding(bottom = 8.dp)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    LinearProgressIndicator(
-                        progress = { state.progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                    )
-                    Spacer(Modifier.height(10.dp))
-
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -379,37 +357,8 @@ fun NavigationScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(8.dp))
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Filled.LocationOn,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = state.currentRoadName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (state.profileBadge.isNotBlank()) {
-                            Text(
-                                text = state.profileBadge,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
                     if (state.isFinished) {
+                        Spacer(Modifier.height(10.dp))
                         Button(
                             onClick = exitNavigation,
                             modifier = Modifier.fillMaxWidth()
@@ -417,44 +366,6 @@ fun NavigationScreen(
                             Icon(Icons.Filled.CheckCircle, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("Hedefe ulaştınız – Navigasyonu Bitir")
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilledTonalButton(
-                                onClick = { viewModel.toggleSimulation() },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = if (state.isSimulating) Icons.Filled.Close else Icons.Filled.PlayArrow,
-                                    contentDescription = null
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = if (state.isSimulating) "Duraklat" else "Rotayı Simüle Et",
-                                    maxLines = 1
-                                )
-                            }
-                            FilledTonalButton(onClick = { viewModel.toggleVoice() }) {
-                                Text(
-                                    text = if (state.voiceEnabled) "Ses Açık" else "Ses Kapalı",
-                                    maxLines = 1
-                                )
-                            }
-                            Button(onClick = exitNavigation) {
-                                Text("Bitir", maxLines = 1)
-                            }
-                        }
-                        if (state.isUsingGps) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "GPS konumu ile ilerleniyor",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
                         }
                     }
                 }

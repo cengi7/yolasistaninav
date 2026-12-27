@@ -36,7 +36,8 @@ data class HomeUiState(
     val routingMode: RoutingMode = RoutingMode.ONLINE,
     val themeMode: ThemeMode = ThemeMode.AUTO,
     val origin: Place = DemoNetworkData.defaultOrigin,
-    val destination: Place? = DemoNetworkData.defaultDestination,
+    /** Uygulama açılışında hedef seçili değildir; rota ancak kullanıcı hedef seçince hesaplanır. */
+    val destination: Place? = null,
     val searchQuery: String = "",
     val searchResults: List<Place> = emptyList(),
     val isSearching: Boolean = false,
@@ -153,6 +154,39 @@ class HomeViewModel : ViewModel() {
                     }
                 }
             }
+        }
+        // Navigasyondan "Bitir" / kapat ile dönüldüğünde ana ekran yeni rota aramasına hazır olsun:
+        // önceki hedef ve rota temizlenir, "Nereye gidiyoruz?" paneli görünür.
+        viewModelScope.launch {
+            var hadActiveNavigation = ServiceLocator.navigationSession.state.value.route != null
+            ServiceLocator.navigationSession.state.collect { session ->
+                val hasActive = session.route != null
+                if (hadActiveNavigation && !hasActive) resetForNewSearch()
+                hadActiveNavigation = hasActive
+            }
+        }
+    }
+
+    private fun resetForNewSearch() {
+        calculationGeneration++
+        _uiState.update { current ->
+            current.copy(
+                destination = null,
+                searchQuery = "",
+                searchResults = emptyList(),
+                isSearching = false,
+                showSearchResults = false,
+                routeResult = null,
+                selectedRouteId = null,
+                isCalculatingRoutes = false,
+                statusMessage = null,
+                originPinnedByUser = false,
+                origin = if (current.userLocation != null) {
+                    userPlace(current.userLocation, current.userAccuracyMeters, "GPS konumu")
+                } else {
+                    current.origin
+                }
+            )
         }
     }
 
@@ -376,20 +410,12 @@ class HomeViewModel : ViewModel() {
         if (!firstFix && movedMeters > 5_000.0 && (fix.accuracyMeters ?: 0f) > 1_000f) return
 
         val ageSeconds = ((System.currentTimeMillis() - fix.timeMillis) / 1000L).coerceAtLeast(0L)
-        val newOrigin = Place(
-            id = USER_LOCATION_PLACE_ID,
-            name = "Mevcut Konumum",
-            subtitle = buildString {
-                when {
-                    ageSeconds >= 3600 -> append("Son bilinen konum (${ageSeconds / 3600} saat önce)")
-                    ageSeconds >= 120 -> append("Son bilinen konum (${ageSeconds / 60} dk önce)")
-                    else -> append("GPS konumu")
-                }
-                fix.accuracyMeters?.let { append(" • doğruluk ±${it.roundToInt()} m") }
-            },
-            position = fix.position,
-            nodeId = null
-        )
+        val ageText = when {
+            ageSeconds >= 3600 -> "Son bilinen konum (${ageSeconds / 3600} saat önce)"
+            ageSeconds >= 120 -> "Son bilinen konum (${ageSeconds / 60} dk önce)"
+            else -> "GPS konumu"
+        }
+        val newOrigin = userPlace(fix.position, fix.accuracyMeters, ageText)
         val adoptsAsOrigin = !state.originPinnedByUser
 
         _uiState.update { current ->
@@ -405,6 +431,17 @@ class HomeViewModel : ViewModel() {
             calculateRoutes()
         }
     }
+
+    private fun userPlace(position: LatLng, accuracyMeters: Float?, subtitlePrefix: String): Place = Place(
+        id = USER_LOCATION_PLACE_ID,
+        name = "Mevcut Konumum",
+        subtitle = buildString {
+            append(subtitlePrefix)
+            accuracyMeters?.let { append(" • doğruluk ±${it.roundToInt()} m") }
+        },
+        position = position,
+        nodeId = null
+    )
 
     fun swapOriginAndDestination() {
         val state = _uiState.value
@@ -525,8 +562,8 @@ class HomeViewModel : ViewModel() {
         }
     }
 
-    /** Seçili rotayı navigasyon oturumuna koyar. Rota yoksa false döner. */
-    fun prepareNavigation(simulate: Boolean): Boolean {
+    /** Seçili rotayı gerçek GPS navigasyon oturumuna koyar. Rota yoksa false döner. */
+    fun prepareNavigation(): Boolean {
         val state = _uiState.value
         val route = state.selectedRoute ?: return false
         val destination = state.destination ?: return false
@@ -534,7 +571,7 @@ class HomeViewModel : ViewModel() {
             route = route,
             profile = state.profile,
             destinationName = destination.name,
-            simulate = simulate
+            simulate = false
         )
         return true
     }

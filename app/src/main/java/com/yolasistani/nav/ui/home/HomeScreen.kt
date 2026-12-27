@@ -774,28 +774,16 @@ private fun RoutePreviewPanel(
 
             Spacer(Modifier.height(10.dp))
 
-            // Aksiyonlar
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Aksiyon: yalnızca Başla (simülasyon düğmesi kaldırıldı)
+            Button(
+                onClick = {
+                    if (viewModel.prepareNavigation()) onStartNavigation()
+                },
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Button(
-                    onClick = {
-                        if (viewModel.prepareNavigation(simulate = false)) onStartNavigation()
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Başla", maxLines = 1)
-                }
-                FilledTonalButton(
-                    onClick = {
-                        if (viewModel.prepareNavigation(simulate = true)) onStartNavigation()
-                    }
-                ) {
-                    Text("Simüle Et", maxLines = 1)
-                }
+                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Başla", maxLines = 1)
             }
 
             if (!route.isSafeForVehicle) {
