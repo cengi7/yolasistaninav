@@ -557,7 +557,7 @@ class HomeViewModel : ViewModel() {
                     options = emptyList(),
                     recommendedId = null,
                     notice = "Rota hesaplanamadı: ${error.message ?: "bilinmeyen hata"}",
-                    source = if (state.routingMode == RoutingMode.DEMO) RouteSource.DEMO else RouteSource.VALHALLA
+                    source = if (state.routingMode == RoutingMode.DEMO) RouteSource.DEMO else RouteSource.LIVE
                 )
             }
             if (generation != calculationGeneration) return@launch

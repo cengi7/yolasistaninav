@@ -1,7 +1,27 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+// Gizli değerler depoya girmez; yerel dosyalardan / ortam değişkeninden okunur:
+//  - local.properties (gitignore'da): TOMTOM_API_KEY=...  → trafik renkleri için BuildConfig'e gömülür
+//  - keystore.properties (gitignore'da): yükleme anahtarı (release imzalama) bilgileri
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) keystorePropertiesFile.inputStream().use { load(it) }
+}
+val tomtomApiKey: String = (localProperties.getProperty("TOMTOM_API_KEY")
+    ?: System.getenv("TOMTOM_API_KEY")
+    ?: "").trim()
+
+fun escapeBuildConfigString(value: String): String =
+    value.replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
     namespace = "com.yolasistani.nav"
@@ -12,15 +32,32 @@ android {
     defaultConfig {
         applicationId = "com.yolasistani.nav"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 6
-        versionName = "1.5.0"
+        targetSdk = 36
+        versionCode = 7
+        versionName = "1.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // TomTom trafik anahtarı (yerel); boşsa trafik renklendirmesi kapalı kalır
+        buildConfigField("String", "TOMTOM_API_KEY", "\"${escapeBuildConfigString(tomtomApiKey)}\"")
+    }
+
+    signingConfigs {
+        if (keystorePropertiesFile.exists()) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
+            if (keystorePropertiesFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**", "org.osmdroid.**")

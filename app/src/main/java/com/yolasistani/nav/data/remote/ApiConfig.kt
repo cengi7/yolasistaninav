@@ -1,5 +1,7 @@
 package com.yolasistani.nav.data.remote
 
+import com.yolasistani.nav.BuildConfig
+
 /**
  * Harici harita/rota servislerinin adresleri ve anahtarları.
  *
@@ -8,11 +10,11 @@ package com.yolasistani.nav.data.remote
  */
 object ApiConfig {
 
-    /** Valhalla rota motoru adresi (örn. kendi sunucunuz: "https://routes.ornek.com"). */
-    const val VALHALLA_BASE_URL: String = "https://valhalla1.openstreetmap.de"
+    /** Canlı rota servisi adresi (OpenStreetMap tabanlı açık kaynak servis; kendi sunucunuz için değiştirilebilir). */
+    const val ROUTING_BASE_URL: String = "https://valhalla1.openstreetmap.de"
 
-    /** Kendi Valhalla sunucunuzda API anahtarı zorunluysa buraya yazın (boşsa gönderilmez). */
-    const val VALHALLA_API_KEY: String = ""
+    /** Rota sunucunuz API anahtarı istiyorsa buraya yazın (boşsa gönderilmez; X-API-Key başlığı eklenir). */
+    const val ROUTING_API_KEY: String = ""
 
     /** OpenStreetMap Overpass kısıtlama sorgusu için adres. */
     const val OVERPASS_URL: String = "https://overpass-api.de/api/interpreter"
@@ -28,11 +30,13 @@ object ApiConfig {
     // ------------------------------------------------------------------
 
     /**
-     * TomTom Traffic Flow API anahtarı. developer.tomtom.com üzerinden ücretsiz kayıt ile alınır
-     * (ücretsiz katman günde ~2.500 istek). Boşsa trafik renklendirmesi kapalıdır ve rota mavi kalır;
-     * uygulama asla uydurma trafik rengi göstermez.
+     * TomTom Traffic Flow API anahtarı (ücretsiz katman günde ~2.500 istek). Boşsa trafik renklendirmesi
+     * kapalıdır ve rota mavi kalır; uygulama asla uydurma trafik rengi göstermez.
+     *
+     * Anahtar depoya YAZILMAZ: yerel `local.properties` dosyasına `TOMTOM_API_KEY=...` satırı eklenir
+     * (veya derleme sırasında TOMTOM_API_KEY ortam değişkeni verilir); Gradle bunu BuildConfig'e gömer.
      */
-    const val TOMTOM_API_KEY: String = ""
+    val TOMTOM_API_KEY: String = BuildConfig.TOMTOM_API_KEY
 
     const val TOMTOM_TRAFFIC_BASE_URL: String = "https://api.tomtom.com"
 

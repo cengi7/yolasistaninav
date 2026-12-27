@@ -265,7 +265,7 @@ data class AvoidedHazard(
     val reason: String
 )
 
-enum class RouteSource { DEMO, VALHALLA }
+enum class RouteSource { DEMO, LIVE }
 
 /** Trafik akış durumu: yeşil (akıcı) → sarı (hafif) → turuncu (yoğun) → kırmızı (ağır). */
 enum class TrafficLevel(val label: String) {
@@ -309,7 +309,7 @@ data class RouteResult(
 
 enum class RoutingMode(val label: String) {
     DEMO("Demo (Çevrimdışı)"),
-    ONLINE("Canlı (Valhalla + OSM)")
+    ONLINE("Canlı (İnternet + OSM)")
 }
 
 enum class ThemeMode(val label: String) {

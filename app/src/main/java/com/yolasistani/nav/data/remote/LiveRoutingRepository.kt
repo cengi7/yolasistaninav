@@ -23,15 +23,15 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Gerçek Valhalla rota motoru istemcisi.
+ * Açık kaynak, OpenStreetMap tabanlı canlı rota servisi istemcisi.
  *
  * Araç ölçüleri (gabari, ağırlık, dingil yükü, uzunluk, genişlik, tehlikeli madde)
- * Valhalla "truck" costing seçenekleri olarak gönderilir; Valhalla, OSM üzerindeki
+ * Servisin "truck" maliyet seçenekleri olarak gönderilir; servis, OSM üzerindeki
  * maxheight / maxweight / maxwidth / maxlength etiketlerine göre güvenli rotayı hesaplar.
  * Sunucu erişilemezse veya hata dönerse boş sonuç + açıklayıcı mesaj döndürülür
  * (çağıran katman demo motora geri döner).
  */
-class ValhallaRoutingRepository : RoutingRepository {
+class LiveRoutingRepository : RoutingRepository {
 
     /** Sunucudan 2xx dışı yanıt geldiğinde fırlatılır. */
     private class RouteHttpException(val detail: String) : Exception(detail)
@@ -53,27 +53,27 @@ class ValhallaRoutingRepository : RoutingRepository {
                 options = options,
                 recommendedId = options.first().id,
                 notice = parsed.notice,
-                source = RouteSource.VALHALLA
+                source = RouteSource.LIVE
             )
         } catch (e: RouteHttpException) {
             RouteResult(
                 options = emptyList(),
                 recommendedId = null,
-                notice = "Valhalla rota servisi hata döndürdü: ${e.detail}",
-                source = RouteSource.VALHALLA
+                notice = "Rota servisi hata döndürdü: ${e.detail}",
+                source = RouteSource.LIVE
             )
         } catch (e: Exception) {
             RouteResult(
                 options = emptyList(),
                 recommendedId = null,
                 notice = "Canlı rota servisine ulaşılamadı: ${e.message ?: "bilinmeyen hata"}",
-                source = RouteSource.VALHALLA
+                source = RouteSource.LIVE
             )
         }
     }
 
     /**
-     * Herkese açık Valhalla sunucusu çoğu zaman `alternates` alanını kendiliğinden doldurmaz.
+     * Herkese açık sunucu çoğu zaman `alternates` alanını kendiliğinden doldurmaz.
      * Bu yüzden birincil rotanın orta noktalarını `exclude_locations` ile hariç tutarak
      * farklı güzergâhlar isteriz; birbirinden ve birincilden yeterince farklı olanları alternatif olarak ekleriz.
      */
@@ -111,7 +111,7 @@ class ValhallaRoutingRepository : RoutingRepository {
             if (root == null || root.has("error")) continue
             val trip = root.optJSONObject("trip") ?: continue
             val option = runCatching {
-                parseTrip(trip, request, id = "valhalla_alt_$index", index = index, isPrimary = false)
+                parseTrip(trip, request, id = "live_alt_$index", index = index, isPrimary = false)
             }.getOrNull() ?: continue
             if (!isDistinctRoute(option, accepted)) continue
             result.add(option)
@@ -123,13 +123,13 @@ class ValhallaRoutingRepository : RoutingRepository {
     }
 
     private fun postRoute(body: JSONObject): JSONObject {
-        val headers = if (ApiConfig.VALHALLA_API_KEY.isNotBlank()) {
-            mapOf("X-API-Key" to ApiConfig.VALHALLA_API_KEY)
+        val headers = if (ApiConfig.ROUTING_API_KEY.isNotBlank()) {
+            mapOf("X-API-Key" to ApiConfig.ROUTING_API_KEY)
         } else {
             emptyMap()
         }
         val response = HttpClient.postJson(
-            url = "${ApiConfig.VALHALLA_BASE_URL.trimEnd('/')}/route",
+            url = "${ApiConfig.ROUTING_BASE_URL.trimEnd('/')}/route",
             jsonBody = body.toString(),
             headers = headers,
             timeoutMs = ApiConfig.ROUTE_TIMEOUT_MS
@@ -249,8 +249,8 @@ class ValhallaRoutingRepository : RoutingRepository {
             return RouteResult(
                 options = emptyList(),
                 recommendedId = null,
-                notice = "Valhalla: ${root.optString("error")} (${root.optString("error_code")})",
-                source = RouteSource.VALHALLA
+                notice = "Rota servisi: ${root.optString("error")} (${root.optString("error_code")})",
+                source = RouteSource.LIVE
             )
         }
 
@@ -258,7 +258,7 @@ class ValhallaRoutingRepository : RoutingRepository {
 
         val primaryTrip = root.optJSONObject("trip")
         if (primaryTrip != null) {
-            options.add(parseTrip(primaryTrip, request, id = "valhalla_primary", index = 0, isPrimary = true))
+            options.add(parseTrip(primaryTrip, request, id = "live_primary", index = 0, isPrimary = true))
         }
 
         val alternates = root.optJSONArray("alternates")
@@ -266,7 +266,7 @@ class ValhallaRoutingRepository : RoutingRepository {
             for (i in 0 until alternates.length()) {
                 val alt = alternates.optJSONObject(i) ?: continue
                 val trip = alt.optJSONObject("trip") ?: continue
-                options.add(parseTrip(trip, request, id = "valhalla_alt_$i", index = i + 1, isPrimary = false))
+                options.add(parseTrip(trip, request, id = "live_alt_$i", index = i + 1, isPrimary = false))
             }
         }
 
@@ -274,8 +274,8 @@ class ValhallaRoutingRepository : RoutingRepository {
             return RouteResult(
                 options = emptyList(),
                 recommendedId = null,
-                notice = "Valhalla servisi rota döndürmedi.",
-                source = RouteSource.VALHALLA
+                notice = "Rota servisi rota döndürmedi.",
+                source = RouteSource.LIVE
             )
         }
 
@@ -283,7 +283,7 @@ class ValhallaRoutingRepository : RoutingRepository {
             options = options,
             recommendedId = options.first().id,
             notice = null,
-            source = RouteSource.VALHALLA
+            source = RouteSource.LIVE
         )
     }
 
@@ -390,15 +390,15 @@ class ValhallaRoutingRepository : RoutingRepository {
         }
 
         val title = if (isPrimary) {
-            "Aracınız İçin En Güvenli Rota (Valhalla)"
+            "Aracınız İçin En Güvenli Rota"
         } else {
-            "Alternatif Rota $index (Valhalla)"
+            "Alternatif Rota $index"
         }
 
         return RouteOption(
             id = id,
             title = title,
-            subtitle = "Valhalla / OpenStreetMap • araç ölçülerinize göre hesaplandı",
+            subtitle = "OpenStreetMap • araç ölçülerinize göre hesaplandı",
             polyline = polyline,
             steps = steps,
             distanceMeters = totalDistance,
@@ -406,7 +406,7 @@ class ValhallaRoutingRepository : RoutingRepository {
             isSafeForVehicle = true,
             summary = "",
             isRecommended = isPrimary,
-            source = RouteSource.VALHALLA
+            source = RouteSource.LIVE
         )
     }
 
@@ -464,7 +464,7 @@ class ValhallaRoutingRepository : RoutingRepository {
     }
 }
 
-/** Google/Valhalla "encoded polyline" biçimini çözer (varsayılan hassasiyet 6). */
+/** Google/OpenStreetMap "encoded polyline" biçimini çözer (varsayılan hassasiyet 6). */
 object PolylineDecoder {
 
     fun decode(encoded: String, precision: Int = 6): List<LatLng> {

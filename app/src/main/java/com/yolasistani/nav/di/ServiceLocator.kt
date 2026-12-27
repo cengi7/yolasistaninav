@@ -10,7 +10,7 @@ import com.yolasistani.nav.data.hazards.DemoHazardRepository
 import com.yolasistani.nav.data.hazards.OverpassHazardRepository
 import com.yolasistani.nav.data.location.DeviceLocationTracker
 import com.yolasistani.nav.data.profile.DataStoreSettingsRepository
-import com.yolasistani.nav.data.remote.ValhallaRoutingRepository
+import com.yolasistani.nav.data.remote.LiveRoutingRepository
 import com.yolasistani.nav.data.routing.DemoRoutingRepository
 import com.yolasistani.nav.data.traffic.TomTomTrafficRepository
 import com.yolasistani.nav.data.tts.TtsManager
@@ -71,14 +71,14 @@ object ServiceLocator {
 
     val demoRoutingRepository: DemoRoutingRepository by lazy { DemoRoutingRepository(engine) }
 
-    val valhallaRoutingRepository: ValhallaRoutingRepository by lazy { ValhallaRoutingRepository() }
+    val liveRoutingRepository: LiveRoutingRepository by lazy { LiveRoutingRepository() }
 
     val demoGeocoding: GeocodingRepository by lazy { DemoGeocodingRepository() }
 
     val nominatimGeocoding: GeocodingRepository by lazy { NominatimGeocodingRepository() }
 
     val routingCoordinator: RoutingCoordinator by lazy {
-        RoutingCoordinator(demoRoutingRepository, valhallaRoutingRepository)
+        RoutingCoordinator(demoRoutingRepository, liveRoutingRepository)
     }
 
     val hazardCoordinator: HazardCoordinator by lazy {

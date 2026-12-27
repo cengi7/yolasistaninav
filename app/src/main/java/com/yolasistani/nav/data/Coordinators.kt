@@ -1,6 +1,6 @@
 package com.yolasistani.nav.data
 
-import com.yolasistani.nav.data.remote.ValhallaRoutingRepository
+import com.yolasistani.nav.data.remote.LiveRoutingRepository
 import com.yolasistani.nav.data.routing.DemoRoutingRepository
 import com.yolasistani.nav.domain.model.LatLng
 import com.yolasistani.nav.domain.model.MapHazard
@@ -14,10 +14,10 @@ import com.yolasistani.nav.domain.repository.RouteRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Seçili moda göre çevrimdışı demo motoru veya canlı Valhalla motorunu çalıştırır; hata olursa demo motora düşer. */
+/** Seçili moda göre çevrimdışı demo motorunu veya canlı rota servisini çalıştırır; hata olursa demo motora düşer. */
 class RoutingCoordinator(
     private val demo: DemoRoutingRepository,
-    private val online: ValhallaRoutingRepository
+    private val online: LiveRoutingRepository
 ) {
     suspend fun calculateRoutes(request: RouteRequest, mode: RoutingMode): RouteResult = withContext(Dispatchers.Default) {
         when (mode) {

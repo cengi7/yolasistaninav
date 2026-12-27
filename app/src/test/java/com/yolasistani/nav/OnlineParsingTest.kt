@@ -2,7 +2,7 @@ package com.yolasistani.nav
 
 import com.yolasistani.nav.data.hazards.OverpassHazardRepository
 import com.yolasistani.nav.data.remote.PolylineDecoder
-import com.yolasistani.nav.data.remote.ValhallaRoutingRepository
+import com.yolasistani.nav.data.remote.LiveRoutingRepository
 import com.yolasistani.nav.domain.model.HazardType
 import com.yolasistani.nav.domain.model.LatLng
 import com.yolasistani.nav.domain.model.ManeuverType
@@ -16,7 +16,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Valhalla ve Overpass yanıt çözümleyicilerinin gerçek yanıt yapısıyla doğrulanması. */
+/** Canlı rota servisi ve Overpass yanıt çözümleyicilerinin gerçek yanıt yapısıyla doğrulanması. */
 class OnlineParsingTest {
 
     private val request = RouteRequest(
@@ -29,7 +29,7 @@ class OnlineParsingTest {
 
     @Test
     fun decodesPolyline6() {
-        // Valhalla 'encoded polyline6' örneği: (38.5, -120.2), (40.7, -120.95), (43.252, -126.453)
+        // 'encoded polyline6' örneği: (38.5, -120.2), (40.7, -120.95), (43.252, -126.453)
         val points = PolylineDecoder.decode("_p~iF~ps|U_ulLnnqC_mqNvxq`@", precision = 5)
         assertEquals(3, points.size)
         assertEquals(38.5, points[0].lat, 1e-5)
@@ -40,7 +40,7 @@ class OnlineParsingTest {
 
         assertTrue(PolylineDecoder.decode("", 6).isEmpty())
 
-        // Valhalla'nın kullandığı 6 haneli hassasiyetle kodlanmış İstanbul örneği
+        // 6 haneli hassasiyetle kodlanmış İstanbul örneği
         // (41.0370, 28.9850) → (41.0300, 28.9700) → (41.0235, 28.9500) → (41.0395, 28.8940)
         val six = PolylineDecoder.decode("okugmAoibhv@ntLnh\\fuK~`f@_g^~jlB", precision = 6)
         assertEquals(4, six.size)
@@ -51,21 +51,21 @@ class OnlineParsingTest {
     }
 
     @Test
-    fun parsesValhallaTruckResponse() {
-        val stream = javaClass.classLoader!!.getResourceAsStream("valhalla_truck_sample.json")
-        assertNotNull("valhalla_truck_sample.json test kaynağı bulunamadı", stream)
+    fun parsesLiveTruckResponse() {
+        val stream = javaClass.classLoader!!.getResourceAsStream("route_truck_sample.json")
+        assertNotNull("route_truck_sample.json test kaynağı bulunamadı", stream)
         val body = stream!!.bufferedReader(Charsets.UTF_8).use { it.readText() }
 
-        val result = ValhallaRoutingRepository().parseResponse(body, request)
+        val result = LiveRoutingRepository().parseResponse(body, request)
 
-        assertEquals(RouteSource.VALHALLA, result.source)
+        assertEquals(RouteSource.LIVE, result.source)
         assertEquals(2, result.options.size) // birincil rota + 1 alternatif
-        assertEquals("valhalla_primary", result.recommendedId)
+        assertEquals("live_primary", result.recommendedId)
 
         val primary = result.options[0]
         assertTrue(primary.isRecommended)
         assertTrue(primary.isSafeForVehicle)
-        assertEquals("valhalla_primary", primary.id)
+        assertEquals("live_primary", primary.id)
         assertTrue("Rota mesafesi km'den metreye çevrilmeli", primary.distanceMeters in 15_000.0..16_000.0)
         assertTrue("Rota süresi saniye cinsinden olmalı", primary.durationSeconds in 2000.0..2400.0)
         assertTrue("Poligon çok sayıda nokta içermeli", primary.polyline.size > 50)
@@ -86,7 +86,7 @@ class OnlineParsingTest {
         assertTrue(second.distanceMeters > 0.0)
 
         val alternate = result.options[1]
-        assertEquals("valhalla_alt_0", alternate.id)
+        assertEquals("live_alt_0", alternate.id)
         assertFalse(alternate.isRecommended)
         assertEquals(3, alternate.steps.size)
         assertTrue(alternate.polyline.isNotEmpty())
@@ -141,7 +141,7 @@ class OnlineParsingTest {
 
     @Test
     fun alternativeExcludePointsFollowPrimaryPolyline() {
-        val repo = ValhallaRoutingRepository()
+        val repo = LiveRoutingRepository()
         // Doğu-batı doğrultusunda ~4,4 km düz bir poligon (0.001° enlem ≈ 111 m)
         val polyline = (0..40).map { i -> LatLng(41.0 + i * 0.001, 28.95) }
 
@@ -159,7 +159,7 @@ class OnlineParsingTest {
 
     @Test
     fun distinctRouteDetectionRejectsCopiesAndAcceptsDifferentPath() {
-        val repo = ValhallaRoutingRepository()
+        val repo = LiveRoutingRepository()
         fun option(id: String, latOffset: Double, duration: Double, distance: Double) = com.yolasistani.nav.domain.model.RouteOption(
             id = id,
             title = id,

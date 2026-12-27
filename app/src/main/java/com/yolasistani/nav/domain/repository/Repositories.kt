@@ -25,8 +25,8 @@ data class RouteRequest(
 )
 
 /**
- * Harici rota motorlarına (Valhalla / OpenRouteService / HERE) kolayca bağlanabilecek
- * soyut rota deposu arayüzü. Demo ve Valhalla uygulamaları bu arayüzü uygular.
+ * Harici rota servislerine (açık kaynak/ticari sağlayıcılar) kolayca bağlanabilecek
+ * soyut rota deposu arayüzü. Demo ve canlı servis uygulamaları bu arayüzü uygular.
  */
 interface RoutingRepository {
     suspend fun calculateRoutes(request: RouteRequest): RouteResult
