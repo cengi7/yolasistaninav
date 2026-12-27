@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Yol Asistanı</string>
+    <string name="notification_channel_name">Aktif Navigasyon</string>
+    <string name="notification_channel_description">Navigasyon sırasında arka planda çalışma bildirimi</string>
+    <string name="notification_title">Yol Asistanı navigasyonu aktif</string>
+    <string name="notification_text">Güvenli rotanız üzerinde ilerliyorsunuz.</string>
+</resources>

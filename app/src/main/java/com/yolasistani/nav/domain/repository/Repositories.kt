@@ -1,0 +1,55 @@
+package com.yolasistani.nav.domain.repository
+
+import com.yolasistani.nav.domain.engine.ConstraintAvoidanceEngine
+import com.yolasistani.nav.domain.model.LatLng
+import com.yolasistani.nav.domain.model.MapHazard
+import com.yolasistani.nav.domain.model.Place
+import com.yolasistani.nav.domain.model.RouteResult
+import com.yolasistani.nav.domain.model.RoutingMode
+import com.yolasistani.nav.domain.model.ThemeMode
+import com.yolasistani.nav.domain.model.VehicleProfile
+import com.yolasistani.nav.domain.model.VehicleType
+import kotlinx.coroutines.flow.Flow
+
+/** Rota hesaplama isteği: başlangıç, hedef ve araç profili. */
+data class RouteRequest(
+    val origin: LatLng,
+    val destination: LatLng,
+    val originName: String,
+    val destinationName: String,
+    val profile: VehicleProfile,
+    val hourOfDay: Int = ConstraintAvoidanceEngine.currentHour(),
+    val originNodeId: String? = null,
+    val destinationNodeId: String? = null
+)
+
+/**
+ * Harici rota motorlarına (Valhalla / OpenRouteService / HERE) kolayca bağlanabilecek
+ * soyut rota deposu arayüzü. Demo ve Valhalla uygulamaları bu arayüzü uygular.
+ */
+interface RoutingRepository {
+    suspend fun calculateRoutes(request: RouteRequest): RouteResult
+}
+
+/** Harita üzerindeki kısıtlama / tehlike noktalarını sağlar (Overpass veya demo verisi). */
+interface HazardRepository {
+    suspend fun getHazards(): List<MapHazard>
+}
+
+/** Adres / yer arama deposu (Nominatim veya demo yer listesi). */
+interface GeocodingRepository {
+    suspend fun search(query: String): List<Place>
+}
+
+/** Araç profilleri ve uygulama tercihlerinin kalıcı deposu (DataStore). */
+interface SettingsRepository {
+    fun observeProfiles(): Flow<Map<VehicleType, VehicleProfile>>
+    fun observeSelectedVehicle(): Flow<VehicleType>
+    fun observeRoutingMode(): Flow<RoutingMode>
+    fun observeThemeMode(): Flow<ThemeMode>
+
+    suspend fun saveProfile(profile: VehicleProfile)
+    suspend fun saveSelectedVehicle(type: VehicleType)
+    suspend fun saveRoutingMode(mode: RoutingMode)
+    suspend fun saveThemeMode(mode: ThemeMode)
+}
