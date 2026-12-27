@@ -28,10 +28,16 @@ class RoutingCoordinator(
                 } else {
                     val fallback = demo.calculateRoutes(request)
                     val reason = live.notice ?: "Canlı rota servisine ulaşılamadı."
-                    fallback.copy(
-                        notice = listOfNotNull(reason, "Demo rota motoru ile güvenli rota hesaplandı.", fallback.notice)
-                            .joinToString(" ")
-                    )
+                    if (fallback.options.isEmpty()) {
+                        // Demo motoru da rota bulamadıysa (ör. konum demo ağı dışında) yanıltıcı
+                        // "demo ile hesaplandı" ifadesi eklemeden iki nedeni birlikte bildir.
+                        fallback.copy(notice = listOfNotNull(reason, fallback.notice).joinToString(" "))
+                    } else {
+                        fallback.copy(
+                            notice = listOfNotNull(reason, "Demo rota motoru ile güvenli rota hesaplandı.", fallback.notice)
+                                .joinToString(" ")
+                        )
+                    }
                 }
             }
         }

@@ -138,4 +138,43 @@ class OnlineParsingTest {
         assertEquals(2.2, width!!.maxWidthMeters!!, 1e-6)
         assertEquals(8.0, length!!.maxLengthMeters!!, 1e-6)
     }
+
+    @Test
+    fun alternativeExcludePointsFollowPrimaryPolyline() {
+        val repo = ValhallaRoutingRepository()
+        // Doğu-batı doğrultusunda ~4,4 km düz bir poligon (0.001° enlem ≈ 111 m)
+        val polyline = (0..40).map { i -> LatLng(41.0 + i * 0.001, 28.95) }
+
+        val sets = repo.buildExcludeSets(polyline)
+        assertEquals(3, sets.size)
+        assertEquals(listOf(1, 2, 3), sets.map { it.size })
+        // İlk küme (%50) poligonun orta noktasına, ikinci küme %30 ve %70 noktalarına denk gelmeli
+        assertEquals(41.020, sets[0][0].lat, 0.001)
+        assertEquals(41.012, sets[1][0].lat, 0.001)
+        assertEquals(41.028, sets[1][1].lat, 0.001)
+
+        // Çok kısa poligon için alternatif aranmaz
+        assertTrue(repo.buildExcludeSets(listOf(LatLng(41.0, 28.95), LatLng(41.0005, 28.95))).isEmpty())
+    }
+
+    @Test
+    fun distinctRouteDetectionRejectsCopiesAndAcceptsDifferentPath() {
+        val repo = ValhallaRoutingRepository()
+        fun option(id: String, latOffset: Double, duration: Double, distance: Double) = com.yolasistani.nav.domain.model.RouteOption(
+            id = id,
+            title = id,
+            subtitle = "",
+            polyline = (0..20).map { i -> LatLng(41.0 + i * 0.001 + latOffset, 28.95) },
+            steps = emptyList(),
+            distanceMeters = distance,
+            durationSeconds = duration,
+            isSafeForVehicle = true
+        )
+        val primary = option("primary", 0.0, 1200.0, 10_000.0)
+        val copy = option("copy", 0.0, 1210.0, 10_050.0)
+        val shifted = option("shifted", 0.004, 1250.0, 10_200.0) // ~450 m yana kaymış güzergâh
+
+        assertFalse(repo.isDistinctRoute(copy, listOf(primary)))
+        assertTrue(repo.isDistinctRoute(shifted, listOf(primary)))
+    }
 }

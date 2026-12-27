@@ -7,7 +7,8 @@ Kamyon, minibüs, motosiklet ve otomobil için **araç tipine özel akıllı rot
 - **Mimari:** MVVM + katmanlı yapı (`domain`, `data`, `ui`, `service`, `di`)
 - **SDK:** minSdk 26, targetSdk 35, compileSdk 37 · Gradle 9.6 (Kotlin DSL) + Version Catalog (`gradle/libs.versions.toml`)
 - **Harita:** OSMDroid (OpenStreetMap tabanlı, API anahtarı gerekmez) + gece sürüş filtresi
-- **Rota motoru:** Varsayılan `Demo (Çevrimdışı)` İstanbul ağı; tek dokunuşla `Canlı (Valhalla + OSM)` moduna geçilebilir
+- **Konum:** Başlangıç noktası telefonun **gerçek GPS konumudur** (Android `LocationManager`; haritada mavi nokta). Konum izni verilmezse başlangıç Taksim kabul edilir.
+- **Rota motoru:** Varsayılan `Canlı (Valhalla + OSM)` — gerçek sokak ağında birincil rota + 2 alternatif rota, süre/mesafe/ETA; arama Türkiye genelinde (Nominatim). Tek dokunuşla `Demo (Çevrimdışı)` İstanbul ağına geçilebilir; canlı mod erişilemezse otomatik demo motora düşülür (konum İstanbul merkez dışındaysa uydurma rota üretilmez, uyarı gösterilir).
 
 ---
 
@@ -27,8 +28,8 @@ Kamyon, minibüs, motosiklet ve otomobil için **araç tipine özel akıllı rot
 - Kısıtlama nedeniyle rota değiştiyse kullanıcıya *“Alçak geçit/kısıtlama nedeniyle alternatif güvenli rota oluşturuldu”* bilgisi ve kaçınılan engeller kartı gösterilir.
 
 ### Ekranlar
-1. **Ana Harita & Arama:** üstte arama çubuğu, tek dokunuşla araç tipi çipleri, kritik araç rozeti (`Kamyon • 4.1m / 18t`), Demo/Canlı mod ve tema düğmeleri, haritada kırmızı (tehlike) / sarı (uyarı) kısıtlama işaretleri. Haritada uzun basma hedef seçer.
-2. **Rota Önizleme Paneli (alt panel):** güvenli rota vurgusu, süre/mesafe/tahmini varış, kaçınılan engeller kartı, alternatif rota karşılaştırma kartları, **Navigasyonu Başlat** ve **Rotayı Simüle Et** düğmeleri.
+1. **Ana Harita & Arama:** üstte arama çubuğu, tek dokunuşla araç tipi çipleri, kritik araç rozeti (`Kamyon • 4.1m / 18t`), **GPS durum rozeti** (`GPS ±12 m` / `GPS aranıyor…` / `Konum izni yok`; sabitlenince dokununca harita konumunuza gider), Demo/Canlı mod ve tema düğmeleri, sağ altta "konumuma git" düğmesi, haritada kırmızı (tehlike) / sarı (uyarı) kısıtlama işaretleri ve kullanıcının gerçek konumu (mavi nokta). Haritada uzun basma hedef seçer.
+2. **Rota Önizleme Paneli (alt panel):** başlangıç (`Mevcut Konumum` veya Taksim) → hedef, süre/mesafe/tahmini varış, kaçınılan engeller kartı, yatay kaydırılabilir **alternatif rota karşılaştırma kartları** (her biri kendi süre ve mesafesiyle; birine dokununca haritada seçilir), **Başla** (gerçek GPS ile navigasyon) ve **Simüle Et** düğmeleri. Başlangıç ve hedef aynı noktadaysa 0 metrelik rota yerine "farklı bir hedef seçin" uyarısı çıkar.
 3. **Aktif Navigasyon (Turn-by-Turn):** yüksek kontrastlı dönüş kartı (ok + mesafe + sokak adı), kalan süre, ETA, anlık hız, yuvarlak hız limiti levhası, ilerleme çubuğu, tehlike uyarı bandı, Türkçe TTS anonsları, otomatik gündüz/gece sürüş teması.
 4. **Dahili Simülasyon:** harita üzerinde hareket eden araç (gerçek zamanın 8 katı); kamyon seçildiğinde alçak geçitten sapıp alternatif güvenli rotadan gidişi canlı izlenir. “Duraklat / Rotayı Simüle Et” ile kontrol edilir.
 5. **Profil Alt Sayfası:** tüm ölçüler için kaydırıcılar ve araca özel anahtarlar.
@@ -44,7 +45,7 @@ Kamyon, minibüs, motosiklet ve otomobil için **araç tipine özel akıllı rot
 
 ```
 YolAsistaniNav/
-├── settings.gradle.kts, build.gradle.kts, gradle.properties, local.properties
+├── settings.gradle.kts, build.gradle.kts, gradle.properties
 ├── gradle/libs.versions.toml, gradle/wrapper/...
 └── app/
     ├── build.gradle.kts
@@ -63,6 +64,7 @@ YolAsistaniNav/
         │   │   │   ├── demo/DemoNetworkData.kt      # İstanbul demo ağı: 21 düğüm, 28 kenar, 14 kısıtlama noktası, 21 yer
         │   │   │   ├── routing/DemoRoutingRepository.kt   # Dijkstra + kısıtlama eleme + adım/kaçınılan engel üretimi
         │   │   │   ├── remote/ApiConfig.kt, HttpClient.kt, ValhallaRoutingRepository.kt
+        │   │   │   ├── location/DeviceLocationTracker.kt   # gerçek GPS konumu (LocationManager)
         │   │   │   ├── hazards/OverpassHazardRepository.kt
         │   │   │   ├── geocoding/GeocodingRepositories.kt
         │   │   │   ├── profile/DataStoreSettingsRepository.kt
@@ -79,7 +81,7 @@ YolAsistaniNav/
         └── test/java/com/yolasistani/nav/   # ConstraintEngineTest, DemoScenarioTest
 ```
 
-**Demo senaryosu (varsayılan):** Taksim Meydanı → Büyük İstanbul Otogarı.
+**Demo senaryosu (üstteki rozetten `Demo Modu` seçildiğinde):** Taksim Meydanı → Büyük İstanbul Otogarı.
 - **Kamyon:** kısıtlamasız en hızlı rota Unkapanı Alt Geçidi’nden (2,8 m) geçer; motor bu segmenti eler ve kamyonu Şişli → Okmeydanı → Halıcıoğlu → Küçükköy → Otogar güzergâhına yönlendirir. Panel *“2,8 m alçak geçit (Unkapanı Alt Geçidi)”* kaçınıldı bilgisini gösterir.
 - **Minibüs:** aynı 2,8 m alt geçit gabari sınırına takılır; Mecidiyeköy (3,2 m) minibüs için uygundur, ağırlık sınırlı Haliç Köprüsü (12 t) minibüs için uygundur.
 - **Otomobil (alçak şasi):** alt geçitteki yüksek kasis, Balat’ın arnavut kaldırımı, Barbaros Bulvarı ve Halıcıoğlu dik rampaları elenir.
@@ -89,17 +91,19 @@ YolAsistaniNav/
 
 ## 3. Kurulum ve Çalıştırma (5 madde)
 
-1. **Android Studio’da aç:** Android Studio → *Open* → `C:\Users\Kullanıcı\Desktop\YolAsistaniNav` klasörünü seç. Gradle senkronizasyonunun bitmesini bekle (ilk açılışta bağımlılıklar indirilir).
-2. **Emülatör seç:** Üst araç çubuğundan *Device Manager* → bir Pixel emülatörü (API 26+) başlat; emülatörü *Running Devices*’tan seç.
-3. **Çalıştır:** Yeşil ▶ (*Run 'app'*) düğmesine bas. Uygulama Taksim → Otogar demo rotasını otomatik hesaplar. Üstteki çiplerden **Kamyon**’u seç → panelde kaçınılan engeller güncellenir → **Rotayı Simüle Et** ile aracın alçak geçitten sapıp alternatif güvenli rotadan gidişini izle. Konum/bildirim izinleri istendiğinde izin ver.
-4. **Kendi API anahtarın / sunucun:** `app/src/main/java/com/yolasistani/nav/data/remote/ApiConfig.kt` dosyasını düzenle — `VALHALLA_BASE_URL` (örn. `https://routes.sunucun.com`), `VALHALLA_API_KEY` (boşsa gönderilmez; `X-API-Key` başlığı olarak eklenir), `OVERPASS_URL`, `NOMINATIM_BASE_URL`. Uygulamada üstteki **“Demo Modu”** rozetine dokunarak **Canlı Mod**’a geç (Valhalla + Overpass + Nominatim; hata olursa otomatik demo moduna düşer). OpenRouteService veya HERE kullanmak istersen `RoutingRepository` arayüzünü uygulayan yeni bir depo yazıp `ServiceLocator.routingCoordinator` içine bağla.
-5. **Komut satırından derleme:**
+1. **Telefona kur:** `app\build\outputs\apk\debug\app-debug.apk` dosyasını telefona kopyalayıp aç (bilinmeyen kaynaklara izin ver) ya da USB hata ayıklama açıkken:
+   `adb install -r app\build\outputs\apk\debug\app-debug.apk`
+   (APK repoda saklanmaz; her sürümde derlenir.)
+2. **Açılış:** İlk açılışta **konum izni** istenir → "Uygulama kullanımdayken izin ver" ve **"Hassas konum"** seç. Üstte **GPS ±X m** rozeti çıkınca başlangıç telefonun bulunduğu yerdir (`Mevcut Konumum`) ve haritada mavi nokta görünür. Varsayılan hedef Büyük İstanbul Otogarı'dır; panelde bu rotanın süresi, mesafesi ve alternatif rota kartları otomatik gelir.
+3. **Hedef seç:** Arama çubuğuna yaz (Canlı Mod'da Türkiye genelinde adres/sokak/yer arar; örn. "Kızılay Ankara") veya haritada bir noktaya **uzun bas**. Rota birincil + alternatif kartlarla anında güncellenir.
+4. **Başla / Simüle Et:** **Başla** gerçek GPS ile turn-by-turn navigasyonu başlatır (ekranı kapatmasan iyi olur; ön plan bildirimi açılır). **Simüle Et** aracı rotada 8 kat hızla sürer; demo senaryosunda (Taksim → Otogar, **Kamyon** çipi) aracın alçak geçitten sapıp alternatif güvenli rotadan gidişi izlenir. Konum kapalıysa veya izin yoksa **Başla** yerine **Simüle Et** kullanılabilir.
+5. **Kendi API anahtarın / sunucun & derleme:** `app/src/main/java/com/yolasistani/nav/data/remote/ApiConfig.kt` dosyasını düzenle — `VALHALLA_BASE_URL` (varsayılan herkese açık FOSSGIS sunucusu `https://valhalla1.openstreetmap.de`), `VALHALLA_API_KEY` (boşsa gönderilmez), `OVERPASS_URL`, `NOMINATIM_BASE_URL`. Komut satırından derleme (Android Studio'nun kendi JDK'sı yeterli):
    ```bash
-   cd C:\Users\Kullanıcı\Desktop\YolAsistaniNav
    set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr
+   set ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk
    gradlew.bat assembleDebug
    ```
-   APK: `app\build\outputs\apk\debug\app-debug.apk`
+   APK: `app\build\outputs\apk\debug\app-debug.apk`. Alternatifler: Valhalla yanıtında `alternates` gelmezse birincil rotanın orta noktaları `exclude_locations` ile hariç tutularak 2 farklı güzergâh daha istenir (`ValhallaRoutingRepository.generateAlternatives`).
 
 ### Notlar
 - Proje yolu Türkçe karakter (`Kullanıcı`) içerdiği için `gradle.properties` içinde `android.overridePathCheck=true` tanımlıdır.

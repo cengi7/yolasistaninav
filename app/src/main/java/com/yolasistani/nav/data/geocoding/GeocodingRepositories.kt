@@ -23,7 +23,7 @@ class DemoGeocodingRepository : GeocodingRepository {
     }
 }
 
-/** OpenStreetMap Nominatim adres arama istemcisi (İstanbul sınırları içinde). */
+/** OpenStreetMap Nominatim adres arama istemcisi (Türkiye genelinde adres/sokak/yer araması). */
 class NominatimGeocodingRepository : GeocodingRepository {
 
     override suspend fun search(query: String): List<Place> = withContext(Dispatchers.IO) {
@@ -36,12 +36,6 @@ class NominatimGeocodingRepository : GeocodingRepository {
                 append("&countrycodes=tr")
                 append("&limit=8")
                 append("&accept-language=tr")
-                append("&viewbox=")
-                append(ApiConfig.ISTANBUL_WEST).append(',')
-                append(ApiConfig.ISTANBUL_NORTH).append(',')
-                append(ApiConfig.ISTANBUL_EAST).append(',')
-                append(ApiConfig.ISTANBUL_SOUTH)
-                append("&bounded=1")
             }
             val response = HttpClient.get(url)
             if (response.code !in 200..299) return@withContext emptyList()

@@ -8,13 +8,18 @@ import com.yolasistani.nav.domain.model.RouteSource
 import com.yolasistani.nav.domain.model.RouteStep
 import com.yolasistani.nav.domain.model.VehicleProfile
 import com.yolasistani.nav.domain.model.VehicleType
+import com.yolasistani.nav.domain.model.pointAlongPolyline
+import com.yolasistani.nav.domain.model.polylineLengthMeters
 import com.yolasistani.nav.domain.repository.RouteRequest
 import com.yolasistani.nav.domain.repository.RoutingRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -28,32 +33,35 @@ import kotlin.math.roundToInt
  */
 class ValhallaRoutingRepository : RoutingRepository {
 
+    /** Sunucudan 2xx dışı yanıt geldiğinde fırlatılır. */
+    private class RouteHttpException(val detail: String) : Exception(detail)
+
+    /** Varsayılan olarak hedeflenen toplam rota seçeneği sayısı (birincil + 2 alternatif). */
+    private val targetOptionCount = 3
+
     override suspend fun calculateRoutes(request: RouteRequest): RouteResult = withContext(Dispatchers.IO) {
         try {
-            val body = buildRequestBody(request)
-            val headers = if (ApiConfig.VALHALLA_API_KEY.isNotBlank()) {
-                mapOf("X-API-Key" to ApiConfig.VALHALLA_API_KEY)
-            } else {
-                emptyMap()
+            val primaryRoot = postRoute(buildRequestBody(request))
+            val parsed = parseResponse(primaryRoot.toString(), request)
+            if (parsed.options.isEmpty()) return@withContext parsed
+
+            val options = parsed.options.toMutableList()
+            if (options.size < targetOptionCount) {
+                options.addAll(generateAlternatives(request, options))
             }
-            val response = HttpClient.postJson(
-                url = "${ApiConfig.VALHALLA_BASE_URL.trimEnd('/')}/route",
-                jsonBody = body,
-                headers = headers
+            RouteResult(
+                options = options,
+                recommendedId = options.first().id,
+                notice = parsed.notice,
+                source = RouteSource.VALHALLA
             )
-            if (response.code !in 200..299) {
-                val detail = runCatching {
-                    val obj = JSONObject(response.body)
-                    "${obj.optString("error")} ${obj.optString("error_code")}".trim()
-                }.getOrNull().orEmpty().ifBlank { "HTTP ${response.code}" }
-                return@withContext RouteResult(
-                    options = emptyList(),
-                    recommendedId = null,
-                    notice = "Valhalla rota servisi hata döndürdü: $detail",
-                    source = RouteSource.VALHALLA
-                )
-            }
-            parseResponse(response.body, request)
+        } catch (e: RouteHttpException) {
+            RouteResult(
+                options = emptyList(),
+                recommendedId = null,
+                notice = "Valhalla rota servisi hata döndürdü: ${e.detail}",
+                source = RouteSource.VALHALLA
+            )
         } catch (e: Exception) {
             RouteResult(
                 options = emptyList(),
@@ -64,7 +72,133 @@ class ValhallaRoutingRepository : RoutingRepository {
         }
     }
 
-    private fun buildRequestBody(request: RouteRequest): String {
+    /**
+     * Herkese açık Valhalla sunucusu çoğu zaman `alternates` alanını kendiliğinden doldurmaz.
+     * Bu yüzden birincil rotanın orta noktalarını `exclude_locations` ile hariç tutarak
+     * farklı güzergâhlar isteriz; birbirinden ve birincilden yeterince farklı olanları alternatif olarak ekleriz.
+     */
+    private suspend fun generateAlternatives(
+        request: RouteRequest,
+        existing: List<RouteOption>
+    ): List<RouteOption> {
+        val primary = existing.first()
+        val excludeSets = buildExcludeSets(primary.polyline)
+        if (excludeSets.isEmpty()) return emptyList()
+        val needed = targetOptionCount - existing.size
+
+        val responses = coroutineScope {
+            excludeSets.take(needed + 1).map { points ->
+                async {
+                    val body = buildRequestBody(request).apply {
+                        put(
+                            "exclude_locations",
+                            JSONArray().apply {
+                                points.forEach { p ->
+                                    put(JSONObject().put("lat", p.lat).put("lon", p.lng))
+                                }
+                            }
+                        )
+                    }
+                    runCatching { postRoute(body) }.getOrNull()
+                }
+            }.map { it.await() }
+        }
+
+        val result = mutableListOf<RouteOption>()
+        val accepted = existing.toMutableList()
+        var index = existing.size
+        for (root in responses) {
+            if (root == null || root.has("error")) continue
+            val trip = root.optJSONObject("trip") ?: continue
+            val option = runCatching {
+                parseTrip(trip, request, id = "valhalla_alt_$index", index = index, isPrimary = false)
+            }.getOrNull() ?: continue
+            if (!isDistinctRoute(option, accepted)) continue
+            result.add(option)
+            accepted.add(option)
+            index++
+            if (result.size >= needed) break
+        }
+        return result
+    }
+
+    private fun postRoute(body: JSONObject): JSONObject {
+        val headers = if (ApiConfig.VALHALLA_API_KEY.isNotBlank()) {
+            mapOf("X-API-Key" to ApiConfig.VALHALLA_API_KEY)
+        } else {
+            emptyMap()
+        }
+        val response = HttpClient.postJson(
+            url = "${ApiConfig.VALHALLA_BASE_URL.trimEnd('/')}/route",
+            jsonBody = body.toString(),
+            headers = headers,
+            timeoutMs = ApiConfig.ROUTE_TIMEOUT_MS
+        )
+        if (response.code !in 200..299) {
+            val detail = runCatching {
+                val obj = JSONObject(response.body)
+                "${obj.optString("error")} ${obj.optString("error_code")}".trim()
+            }.getOrNull().orEmpty().ifBlank { "HTTP ${response.code}" }
+            throw RouteHttpException(detail)
+        }
+        return JSONObject(response.body)
+    }
+
+    /**
+     * Birincil poligon üzerinden hariç tutulacak nokta kümeleri üretir:
+     * [0.50], [0.30, 0.70], [0.20, 0.50, 0.80] — her küme farklı bir alternatif rota dener.
+     * Poligon çok kısaysa (alternatif anlamsızsa) boş liste döner.
+     */
+    internal fun buildExcludeSets(polyline: List<LatLng>): List<List<LatLng>> {
+        if (polyline.size < 4) return emptyList()
+        val totalLength = polylineLengthMeters(polyline)
+        if (totalLength < 800.0) return emptyList()
+        val fractionSets = listOf(
+            listOf(0.50),
+            listOf(0.30, 0.70),
+            listOf(0.20, 0.50, 0.80)
+        )
+        return fractionSets.map { fractions ->
+            fractions.mapNotNull { fraction -> pointAlongPolyline(polyline, totalLength * fraction).first }
+        }.filter { it.isNotEmpty() }
+    }
+
+    /** Aday rota, mevcut rotaların hiçbirinin kopyası değilse true döner. */
+    internal fun isDistinctRoute(candidate: RouteOption, existing: List<RouteOption>): Boolean {
+        if (candidate.polyline.size < 2 || candidate.distanceMeters <= 0.0) return false
+        return existing.none { other -> isSameRoute(candidate, other) }
+    }
+
+    private fun isSameRoute(a: RouteOption, b: RouteOption): Boolean {
+        val durationDiff = abs(a.durationSeconds - b.durationSeconds) / b.durationSeconds.coerceAtLeast(1.0)
+        val distanceDiff = abs(a.distanceMeters - b.distanceMeters) / b.distanceMeters.coerceAtLeast(1.0)
+        if (durationDiff >= 0.05 || distanceDiff >= 0.05) return false
+        return maxDeviationMeters(a.polyline, b.polyline) <= 150.0
+    }
+
+    /** [a] poligonundan örneklenen noktaların [b] poligonuna en büyük dik/gerçek mesafesi (metre). */
+    private fun maxDeviationMeters(a: List<LatLng>, b: List<LatLng>): Double {
+        if (a.isEmpty() || b.isEmpty()) return Double.MAX_VALUE
+        val aStep = (a.size / 24).coerceAtLeast(1)
+        val bStep = (b.size / 240).coerceAtLeast(1)
+        val bSamples = b.filterIndexed { index, _ -> index % bStep == 0 }
+        var maxDeviation = 0.0
+        var i = 0
+        while (i < a.size) {
+            val p = a[i]
+            var minDistance = Double.MAX_VALUE
+            for (q in bSamples) {
+                val d = p.distanceMetersTo(q)
+                if (d < minDistance) minDistance = d
+                if (minDistance < 1.0) break
+            }
+            if (minDistance > maxDeviation) maxDeviation = minDistance
+            i += aStep
+        }
+        return maxDeviation
+    }
+
+    private fun buildRequestBody(request: RouteRequest): JSONObject {
         val profile = request.profile
         val costing = when (profile.type) {
             VehicleType.CAR -> "auto"
@@ -107,7 +241,6 @@ class ValhallaRoutingRepository : RoutingRepository {
             .put("language", "tr-TR")
             .put("units", "kilometers")
             .put("alternates", 2)
-            .toString()
     }
 
     internal fun parseResponse(body: String, request: RouteRequest): RouteResult {

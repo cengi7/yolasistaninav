@@ -35,6 +35,11 @@ class DemoRoutingRepository(
     private val engine: ConstraintAvoidanceEngine = ConstraintAvoidanceEngine()
 ) : RoutingRepository {
 
+    companion object {
+        /** Bir noktanın demo ağına en yakın düğüme bu mesafeden fazla uzak olması "kapsam dışı" sayılır. */
+        const val MAX_DEMO_SNAP_METERS = 15_000.0
+    }
+
     private data class Traversal(val edge: RoadEdge, val forward: Boolean)
 
     private data class PathResult(
@@ -61,6 +66,19 @@ class DemoRoutingRepository(
             ?: DemoNetworkData.nearestNode(request.origin)
         val destNode = request.destinationNodeId?.let { DemoNetworkData.nodesById[it] }
             ?: DemoNetworkData.nearestNode(request.destination)
+
+        // Çevrimdışı demo ağı yalnızca İstanbul merkezini kapsar. Kullanıcı (ör. GPS ile) ağ dışındaysa
+        // yüzlerce km'lik uydurma bir "yaklaşma" çizgisi çizmek yerine açık bir uyarı döndür.
+        val originSnap = request.origin.distanceMetersTo(originNode.position)
+        val destSnap = request.destination.distanceMetersTo(destNode.position)
+        if (originSnap > MAX_DEMO_SNAP_METERS || destSnap > MAX_DEMO_SNAP_METERS) {
+            return RouteResult(
+                options = emptyList(),
+                recommendedId = null,
+                notice = "Bu konum çevrimdışı demo ağı kapsamı (İstanbul merkez) dışında. Gerçek rota için internet bağlantısıyla Canlı Mod'u kullanın.",
+                source = RouteSource.DEMO
+            )
+        }
 
         val evalByEdge: Map<String, ConstraintEvaluation> = DemoNetworkData.edges.associate { edge ->
             edge.id to engine.evaluate(

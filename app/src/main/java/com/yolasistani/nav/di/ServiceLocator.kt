@@ -8,6 +8,7 @@ import com.yolasistani.nav.data.geocoding.DemoGeocodingRepository
 import com.yolasistani.nav.data.geocoding.NominatimGeocodingRepository
 import com.yolasistani.nav.data.hazards.DemoHazardRepository
 import com.yolasistani.nav.data.hazards.OverpassHazardRepository
+import com.yolasistani.nav.data.location.DeviceLocationTracker
 import com.yolasistani.nav.data.profile.DataStoreSettingsRepository
 import com.yolasistani.nav.data.remote.ValhallaRoutingRepository
 import com.yolasistani.nav.data.routing.DemoRoutingRepository
@@ -89,4 +90,7 @@ object ServiceLocator {
     val ttsManager: TtsManager by lazy { TtsManager(requireContext()) }
 
     val navigationSession: NavigationSession by lazy { NavigationSession() }
+
+    /** Telefonun gerçek GPS/konum konumu (ana ekranda başlangıç noktası olur). */
+    val locationTracker: DeviceLocationTracker by lazy { DeviceLocationTracker(requireContext()) }
 }

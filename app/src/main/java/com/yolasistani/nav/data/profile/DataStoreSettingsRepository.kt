@@ -25,7 +25,8 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
 
     private object Keys {
         val SELECTED_VEHICLE = stringPreferencesKey("selected_vehicle")
-        val ROUTING_MODE = stringPreferencesKey("routing_mode")
+        // v2: eski sürümde varsayılan "demo" olarak kalıp kaydedilmiş olabilecek değeri yok sayıp canlı modla başla
+        val ROUTING_MODE = stringPreferencesKey("routing_mode_v2")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         fun profile(type: VehicleType) = stringPreferencesKey("profile_${type.name}")
     }
@@ -51,7 +52,7 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
 
     override fun observeRoutingMode(): Flow<RoutingMode> = safeData.map { prefs ->
         val raw = prefs[Keys.ROUTING_MODE]
-        runCatching { RoutingMode.valueOf(raw ?: "") }.getOrDefault(RoutingMode.DEMO)
+        runCatching { RoutingMode.valueOf(raw ?: "") }.getOrDefault(RoutingMode.ONLINE)
     }
 
     override fun observeThemeMode(): Flow<ThemeMode> = safeData.map { prefs ->

@@ -3,6 +3,7 @@ package com.yolasistani.nav.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yolasistani.nav.data.demo.DemoNetworkData
+import com.yolasistani.nav.data.location.DeviceLocation
 import com.yolasistani.nav.di.ServiceLocator
 import com.yolasistani.nav.domain.model.LatLng
 import com.yolasistani.nav.domain.model.MapHazard
@@ -24,11 +25,15 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.roundToInt
+
+private const val USER_LOCATION_PLACE_ID = "gps_current"
 
 data class HomeUiState(
     val selectedVehicle: VehicleType = VehicleType.CAR,
     val profiles: Map<VehicleType, VehicleProfile> = VehicleType.values().associateWith { VehicleProfile.defaultFor(it) },
-    val routingMode: RoutingMode = RoutingMode.DEMO,
+    val routingMode: RoutingMode = RoutingMode.ONLINE,
     val themeMode: ThemeMode = ThemeMode.AUTO,
     val origin: Place = DemoNetworkData.defaultOrigin,
     val destination: Place? = DemoNetworkData.defaultDestination,
@@ -41,10 +46,22 @@ data class HomeUiState(
     val selectedRouteId: String? = null,
     val isCalculatingRoutes: Boolean = false,
     val statusMessage: String? = null,
-    val showProfileSheet: Boolean = false
+    val showProfileSheet: Boolean = false,
+    /** Telefondan alınan son GPS konumu (haritadaki mavi nokta). */
+    val userLocation: LatLng? = null,
+    val userAccuracyMeters: Float? = null,
+    val locationPermissionGranted: Boolean = false,
+    /** Kullanıcının "konumuma git" isteği / ilk GPS sabitlemesi: harita odağı bu anahtarla tetiklenir. */
+    val userLocationFocusKey: Int = 0,
+    /** Kullanıcı başlangıcı elle değiştirdiyse (rota takası / demo rotası) GPS başlangıcı ezmesin. */
+    val originPinnedByUser: Boolean = false
 ) {
     val profile: VehicleProfile
         get() = profiles[selectedVehicle] ?: VehicleProfile.defaultFor(selectedVehicle)
+
+    /** Başlangıç noktası gerçek GPS konumu mu? */
+    val originIsUserLocation: Boolean
+        get() = origin.id == USER_LOCATION_PLACE_ID
 
     val selectedRoute: RouteOption?
         get() {
@@ -65,6 +82,13 @@ class HomeViewModel : ViewModel() {
 
     private var searchJob: Job? = null
     private var calculationGeneration = 0
+    private var locationJob: Job? = null
+
+    /** Başlangıç ve hedefin bu mesafeden yakın olması "aynı nokta" sayılır. */
+    private val samePointThresholdMeters = 40.0
+
+    /** GPS başlangıcı bu mesafeden fazla değişince rota yeniden hesaplanır. */
+    private val gpsRerouteThresholdMeters = 250.0
 
     init {
         viewModelScope.launch {
@@ -209,17 +233,84 @@ class HomeViewModel : ViewModel() {
         calculateRoutes()
     }
 
-    /** Haritada uzun basılan noktayı hedef yapar ve en yakın ağ düğümüne bağlar. */
+    /** Haritada uzun basılan noktayı hedef yapar. */
     fun onMapLongPress(point: LatLng) {
-        val nearest = DemoNetworkData.nearestNode(point)
         val place = Place(
-            id = "map_${nearest.id}",
-            name = "Harita Seçimi: ${nearest.name}",
-            subtitle = "Haritada uzun basılan noktaya en yakın ağ noktası",
+            id = String.format(Locale.US, "map_%.5f_%.5f", point.lat, point.lng),
+            name = "Harita Seçimi",
+            subtitle = String.format(Locale.US, "Seçilen konum: %.5f, %.5f", point.lat, point.lng),
             position = point,
-            nodeId = nearest.id
+            nodeId = null
         )
         selectDestination(place)
+    }
+
+    // ------------------------------------------------------------------
+    // Telefonun gerçek konumu (GPS)
+    // ------------------------------------------------------------------
+
+    /** Konum izni sonucu Composable'dan bildirilir; izin verildiyse takip başlar. */
+    fun onLocationPermission(granted: Boolean) {
+        if (_uiState.value.locationPermissionGranted == granted && locationJob?.isActive == true) return
+        _uiState.update { it.copy(locationPermissionGranted = granted) }
+        if (granted) {
+            startUserLocationTracking()
+        } else if (_uiState.value.userLocation == null) {
+            _uiState.update { it.copy(statusMessage = "Konum izni verilmedi. Gerçek konumunuz için izin verin veya Demo rotasını kullanın.") }
+        }
+    }
+
+    /** Haritayı kullanıcının son GPS konumuna ortalar. */
+    fun focusOnUser() {
+        if (_uiState.value.userLocation == null) return
+        _uiState.update { it.copy(userLocationFocusKey = it.userLocationFocusKey + 1) }
+    }
+
+    private fun startUserLocationTracking() {
+        val tracker = ServiceLocator.locationTracker
+        val started = runCatching { tracker.start() }.getOrDefault(false)
+        if (!started) {
+            _uiState.update { it.copy(statusMessage = "Konum servisi kapalı görünüyor. Telefon ayarlarından Konum (GPS)'i açın.") }
+            return
+        }
+        if (locationJob?.isActive != true) {
+            locationJob = viewModelScope.launch {
+                tracker.location.collect { fix -> if (fix != null) applyUserLocation(fix) }
+            }
+        }
+    }
+
+    private fun applyUserLocation(fix: DeviceLocation) {
+        val state = _uiState.value
+        val previous = state.userLocation
+        val firstFix = previous == null
+        val movedMeters = previous?.distanceMetersTo(fix.position) ?: Double.MAX_VALUE
+        val accuracyImprovement = (state.userAccuracyMeters ?: Float.MAX_VALUE) - (fix.accuracyMeters ?: Float.MAX_VALUE)
+        if (!firstFix && movedMeters > 5_000.0 && (fix.accuracyMeters ?: 0f) > 1_000f) return
+
+        val newOrigin = Place(
+            id = USER_LOCATION_PLACE_ID,
+            name = "Mevcut Konumum",
+            subtitle = buildString {
+                append("GPS konumu")
+                fix.accuracyMeters?.let { append(" • doğruluk ±${it.roundToInt()} m") }
+            },
+            position = fix.position,
+            nodeId = null
+        )
+        val adoptsAsOrigin = !state.originPinnedByUser
+
+        _uiState.update { current ->
+            current.copy(
+                userLocation = fix.position,
+                userAccuracyMeters = fix.accuracyMeters,
+                origin = if (adoptsAsOrigin) newOrigin else current.origin,
+                userLocationFocusKey = if (firstFix) current.userLocationFocusKey + 1 else current.userLocationFocusKey
+            )
+        }
+        if (adoptsAsOrigin && (firstFix || movedMeters > gpsRerouteThresholdMeters || accuracyImprovement > 80f)) {
+            calculateRoutes()
+        }
     }
 
     fun swapOriginAndDestination() {
@@ -229,6 +320,7 @@ class HomeViewModel : ViewModel() {
             it.copy(
                 origin = dest,
                 destination = state.origin,
+                originPinnedByUser = true,
                 routeResult = null,
                 selectedRouteId = null,
                 statusMessage = null
@@ -242,6 +334,7 @@ class HomeViewModel : ViewModel() {
             it.copy(
                 origin = DemoNetworkData.defaultOrigin,
                 destination = DemoNetworkData.defaultDestination,
+                originPinnedByUser = true,
                 searchQuery = "",
                 searchResults = emptyList(),
                 showSearchResults = false,
@@ -282,6 +375,27 @@ class HomeViewModel : ViewModel() {
         val profile = state.profile
         val useDemoNodes = state.routingMode == RoutingMode.DEMO
 
+        calculationGeneration++
+        val generation = calculationGeneration
+
+        // Başlangıç ve hedef aynı yerdeyse 0 metrelik "varış" rotası üretmek yerine kullanıcıyı uyar.
+        if (state.origin.position.distanceMetersTo(destination.position) < samePointThresholdMeters) {
+            _uiState.update {
+                it.copy(
+                    isCalculatingRoutes = false,
+                    routeResult = RouteResult(
+                        options = emptyList(),
+                        recommendedId = null,
+                        notice = "Başlangıç ve hedef aynı noktada görünüyor. Lütfen farklı bir hedef seçin.",
+                        source = RouteSource.DEMO
+                    ),
+                    selectedRouteId = null,
+                    statusMessage = null
+                )
+            }
+            return
+        }
+
         val request = RouteRequest(
             origin = state.origin.position,
             destination = destination.position,
@@ -292,8 +406,6 @@ class HomeViewModel : ViewModel() {
             destinationNodeId = if (useDemoNodes) destination.nodeId else null
         )
 
-        calculationGeneration++
-        val generation = calculationGeneration
         _uiState.update { it.copy(isCalculatingRoutes = true, statusMessage = null) }
 
         viewModelScope.launch {

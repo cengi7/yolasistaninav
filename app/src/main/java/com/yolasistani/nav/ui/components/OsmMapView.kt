@@ -48,6 +48,10 @@ data class MapRenderState(
     val hazards: List<MapHazard> = emptyList(),
     val startPoint: LatLng? = null,
     val destinationPoint: LatLng? = null,
+    /** Telefondan gelen gerçek GPS konumu (mavi nokta). */
+    val userLocation: LatLng? = null,
+    /** Değiştiğinde harita kamerası [userLocation] noktasına kaydırılır (rota sığdırma yoksa). */
+    val userFocusKey: Int = 0,
     val vehicle: VehicleMarkerState? = null,
     val fitKey: String? = null,
     val fitPoints: List<LatLng> = emptyList(),
@@ -70,6 +74,7 @@ class MapController {
     private val hazardOverlays = mutableListOf<Marker>()
     private var startMarker: Marker? = null
     private var destinationMarker: Marker? = null
+    private var userMarker: Marker? = null
     private var vehicleMarker: Marker? = null
     private var lastCameraTarget: LatLng? = null
     private var lastFollow: Boolean = false
@@ -209,6 +214,24 @@ class MapController {
             }
         }
 
+        // Kullanıcının gerçek GPS konumu (mavi nokta)
+        if (state.userLocation != previous?.userLocation) {
+            userMarker?.let { map.overlays.remove(it) }
+            userMarker = state.userLocation?.let { point ->
+                Marker(map).apply {
+                    position = GeoPoint(point.lat, point.lng)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    icon = ContextCompat.getDrawable(map.context, R.drawable.ic_pin_start)?.mutate()
+                    setInfoWindowAnchor(Marker.ANCHOR_CENTER, 0.2f)
+                    title = "Mevcut Konumunuz"
+                    setOnMarkerClickListener { m, _ ->
+                        m.showInfoWindow()
+                        true
+                    }
+                }.also { map.overlays.add(it) }
+            }
+        }
+
         // Araç işareti (navigasyon / simülasyon)
         val vehicle = state.vehicle
         if (vehicle == null) {
@@ -243,6 +266,13 @@ class MapController {
             map.post {
                 map.zoomToBoundingBox(BoundingBox(north, east, south, west), true, 140, 17.0, 700L)
             }
+        } else if (state.userFocusKey != previous?.userFocusKey && state.userLocation != null && state.fitKey == previous?.fitKey) {
+            // "Konumuma git" veya ilk GPS sabitlemesi: haritayı kullanıcının konumuna kaydır
+            map.controller.animateTo(
+                GeoPoint(state.userLocation.lat, state.userLocation.lng),
+                16.0,
+                600L
+            )
         }
 
         // Navigasyonda aracı takip et

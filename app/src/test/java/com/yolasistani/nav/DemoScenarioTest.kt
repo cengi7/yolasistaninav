@@ -140,4 +140,25 @@ class DemoScenarioTest {
         assertFalse(safe.steps.any { it.roadName.contains("Unkapanı Alt Geçidi") })
         assertTrue(safe.avoidedHazards.any { it.hazard.type == HazardType.TUNNEL })
     }
+
+    @Test
+    fun demoEngineRejectsOriginFarOutsideIstanbulNetwork() {
+        // GPS ile Ankara'da bulunan kullanıcı için demo motoru uydurma rota üretmemeli
+        val car = VehicleProfile.defaultFor(VehicleType.CAR)
+        val result = routing.compute(
+            RouteRequest(
+                origin = com.yolasistani.nav.domain.model.LatLng(39.9208, 32.8541),
+                destination = DemoNetworkData.defaultDestination.position,
+                originName = "Mevcut Konumum",
+                destinationName = DemoNetworkData.defaultDestination.name,
+                profile = car,
+                hourOfDay = 12,
+                originNodeId = null,
+                destinationNodeId = null
+            )
+        )
+        assertTrue("Kapsam dışı konumda rota seçeneği oluşmamalı", result.options.isEmpty())
+        assertNotNull(result.notice)
+        assertTrue(result.notice!!.contains("kapsamı", ignoreCase = true))
+    }
 }

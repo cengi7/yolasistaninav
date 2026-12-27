@@ -31,4 +31,7 @@ object ApiConfig {
 
     /** Ağ istekleri için zaman aşımı (ms). */
     const val HTTP_TIMEOUT_MS: Int = 20_000
+
+    /** Rota istekleri için zaman aşımı (ms): başarısız olursa kullanıcı çok beklemeden demo motora düşülür. */
+    const val ROUTE_TIMEOUT_MS: Int = 9_000
 }

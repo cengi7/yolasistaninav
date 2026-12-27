@@ -1,6 +1,10 @@
 package com.yolasistani.nav.ui.home
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -67,12 +72,14 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yolasistani.nav.domain.model.Place
 import com.yolasistani.nav.domain.model.RouteOption
@@ -89,6 +96,8 @@ import com.yolasistani.nav.ui.components.OsmMapView
 import com.yolasistani.nav.ui.theme.RouteAltGray
 import com.yolasistani.nav.ui.theme.RouteSafeBlue
 import com.yolasistani.nav.ui.theme.RouteUnsafeRed
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun HomeScreen(
@@ -101,6 +110,35 @@ fun HomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
+
+    // Gerçek GPS konumu için izin iste: başlangıç noktası telefonun bulunduğu yer olur.
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val fine = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = result[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        viewModel.onLocationPermission(fine || coarse)
+    }
+    val requestLocationPermission: () -> Unit = {
+        permissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        )
+    }
+    LaunchedEffect(Unit) {
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (fine || coarse) {
+            viewModel.onLocationPermission(true)
+        } else {
+            requestLocationPermission()
+        }
+    }
 
     val renderState = buildMapRenderState(state, darkTheme)
 
@@ -279,6 +317,24 @@ fun HomeScreen(
                             container = MaterialTheme.colorScheme.primaryContainer,
                             content = MaterialTheme.colorScheme.onPrimaryContainer
                         )
+                        // GPS durum rozeti: sabitlenince dokununca harita konumunuza gider
+                        val gpsFix = state.userLocation != null
+                        InfoPill(
+                            text = when {
+                                gpsFix -> "GPS ±${state.userAccuracyMeters?.roundToInt() ?: 0} m"
+                                state.locationPermissionGranted -> "GPS aranıyor…"
+                                else -> "Konum izni yok"
+                            },
+                            container = if (gpsFix) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            content = if (gpsFix) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            onClick = {
+                                when {
+                                    gpsFix -> viewModel.focusOnUser()
+                                    !state.locationPermissionGranted -> requestLocationPermission()
+                                    else -> Unit
+                                }
+                            }
+                        )
                         InfoPill(
                             text = if (state.routingMode == RoutingMode.DEMO) "Demo Modu" else "Canlı Mod",
                             container = MaterialTheme.colorScheme.surfaceVariant,
@@ -309,6 +365,26 @@ fun HomeScreen(
                     .padding(horizontal = 10.dp)
                     .padding(bottom = 8.dp)
             ) {
+                // Konumuma git düğmesi
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp, end = 2.dp),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    FilledTonalIconButton(
+                        onClick = {
+                            when {
+                                state.userLocation != null -> viewModel.focusOnUser()
+                                !state.locationPermissionGranted -> requestLocationPermission()
+                                else -> viewModel.focusOnUser()
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Filled.LocationOn, contentDescription = "Konumuma git")
+                    }
+                }
+
                 val destination = state.destination
                 val result = state.routeResult
                 when {
@@ -397,17 +473,28 @@ private fun buildMapRenderState(state: HomeUiState, darkTheme: Boolean): MapRend
 
     val fitPoints = selected?.polyline ?: result?.options?.firstOrNull()?.polyline ?: emptyList()
     val destination = state.destination
-    val fitKey = if (destination == null) {
+    val fitKey = if (destination == null || state.isCalculatingRoutes || result == null) {
         null
     } else {
-        "${state.origin.id}|${destination.id}|${result?.options?.joinToString(",") { it.id }.orEmpty()}|${state.selectedVehicle.name}"
+        // Başlangıç GPS ile değiştiğinde de harita yeni rotaya sığsın diye koordinatlar da anahtara dahildir.
+        String.format(
+            Locale.US, "%.5f,%.5f|%s|%s|%s",
+            state.origin.position.lat,
+            state.origin.position.lng,
+            destination.id,
+            result.options.joinToString(",") { it.id },
+            state.selectedVehicle.name
+        )
     }
 
     return MapRenderState(
         routes = lines,
         hazards = state.hazards,
-        startPoint = state.origin.position,
+        // Başlangıç gerçek GPS konumuysa mavi nokta zaten gösterilir; ayrıca başlangıç pinine gerek yok.
+        startPoint = if (state.originIsUserLocation) null else state.origin.position,
         destinationPoint = destination?.position,
+        userLocation = state.userLocation,
+        userFocusKey = state.userLocationFocusKey,
         fitKey = fitKey,
         fitPoints = fitPoints,
         nightMode = darkTheme
@@ -506,7 +593,7 @@ private fun NoRoutePanel(message: String, onRetry: () -> Unit) {
                     tint = MaterialTheme.colorScheme.error
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("Güvenli rota bulunamadı", style = MaterialTheme.typography.titleMedium)
+                Text("Rota oluşturulamadı", style = MaterialTheme.typography.titleMedium)
             }
             Spacer(Modifier.height(6.dp))
             Text(
@@ -662,14 +749,14 @@ private fun RoutePreviewPanel(
                 ) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Navigasyonu Başlat", maxLines = 1)
+                    Text("Başla", maxLines = 1)
                 }
                 FilledTonalButton(
                     onClick = {
                         if (viewModel.prepareNavigation(simulate = true)) onStartNavigation()
                     }
                 ) {
-                    Text("Rotayı Simüle Et", maxLines = 1)
+                    Text("Simüle Et", maxLines = 1)
                 }
             }
 

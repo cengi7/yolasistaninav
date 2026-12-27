@@ -1,5 +1,6 @@
 package com.yolasistani.nav.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -37,7 +39,24 @@ class NavigationForegroundService : Service() {
         val notification = buildNotification(title, text)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            // Android 14+: konum izni yokken "location" tipiyle ön plan servisi başlatmak SecurityException
+            // fırlatır; uygulamayı çökertmemek için başlatmayı dene, olmazsa servisi sessizce kapat.
+            val hasLocation = ContextCompat.checkSelfPermission(
+                this, Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
+                this, Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val started = runCatching {
+                if (hasLocation) {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+            }.isSuccess
+            if (!started) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
