@@ -113,4 +113,5 @@ YolAsistaniNav/
 - Ön plan servisi (`NavigationForegroundService`, `foregroundServiceType="location"`) navigasyon ekranı açıkken kalıcı bildirim gösterir; ekrandan çıkınca durur. Android 13+ için bildirim izni, Android 14+ için servis yalnızca uygulama ön plandayken başlatılır.
 - OpenStreetMap karo kullanım kuralları gereği osmdroid `User-Agent` değeri uygulama paketiyle tanımlanmıştır.
 - Konum izleyici (`DeviceLocationTracker`) uygulama süreci boyunca aktiftir; hem ana ekran (başlangıç + mavi nokta) hem navigasyon ekranı aynı akışı paylaşır.
+- Taze GPS sabitlemesi beklemede kalırsa telefonun son bilinen konumu (en fazla 2 saat eski; "Son bilinen konum (X dk önce)" notuyla) başlangıç olarak kullanılır; "konumuma git" düğmesine basmak anında taze sabitleme ister (Fused: yüksek doğruluk + düşük güç/Wi-Fi, ayrıca LocationManager son bilinen taraması). 15+10 sn içinde sabitleme gelmezse telefon ayarları için yönlendirici mesaj gösterilir.
 - Adres araması Nominatim kullanım kurallarına uyar: 450 ms debounce + `User-Agent` başlığı; sonuçlar `countrycodes=tr` ile sınırlıdır.

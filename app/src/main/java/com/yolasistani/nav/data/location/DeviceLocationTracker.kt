@@ -64,6 +64,18 @@ class DeviceLocationTracker(context: Context) {
         return started
     }
 
+    /**
+     * Yeni ve hızlı bir sabitleme denemesi tetikler ("konumuma git" düğmesi veya uzun süre sabitlenmeyince).
+     * Son bilinen konumu (2 saate kadar eski) hemen yayınlar; taze konum gelince onunla değiştirir.
+     */
+    fun refresh(): Boolean {
+        if (!hasLocationPermission()) return false
+        val fused = requestFreshFused()
+        scanLastKnownClassic()
+        if (!fused && !hasEnabledClassicProvider()) return false
+        return true
+    }
+
     fun stop() {
         stopFused()
         stopClassic()
@@ -81,15 +93,10 @@ class DeviceLocationTracker(context: Context) {
             val client = LocationServices.getFusedLocationProviderClient(appContext)
             fusedClient = client
 
-            // 1) Son bilinen konum varsa anında göster
-            client.lastLocation.addOnSuccessListener { location -> location?.let { publish(it) } }
+            // 1) Son bilinen konum + 2) beklemeden taze sabitleme istekleri
+            requestFreshFused()
 
-            // 2) Beklemeden taze sabitleme iste (Wi-Fi/baz istasyonu ile saniyeler içinde dönebilir)
-            val cts = CancellationTokenSource()
-            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
-                .addOnSuccessListener { location -> location?.let { publish(it) } }
-
-            // 3) Sürekli yüksek doğruluklu güncellemeler
+            // 3) Sürekli yüksek doğruluklu güncellemeler; asenkron hata olursa LocationManager devam eder
             val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L)
                 .setMinUpdateIntervalMillis(1_000L)
                 .setMinUpdateDistanceMeters(1f)
@@ -108,6 +115,7 @@ class DeviceLocationTracker(context: Context) {
             }
             fusedCallback = callback
             client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+                .addOnFailureListener { /* yedek yol (LocationManager) zaten çalışıyor */ }
             true
         } catch (t: Throwable) {
             // Play Services yok (ör. Huawei) veya sınıf bulunamadı: yedek yol devralır
@@ -115,6 +123,29 @@ class DeviceLocationTracker(context: Context) {
             fusedClient = null
             false
         }
+    }
+
+    /** Play Services üzerinden son bilinen konumu ve iki farklı öncelikte anlık sabitleme ister. */
+    private fun requestFreshFused(): Boolean {
+        val client = fusedClient ?: return false
+        var requested = false
+        runCatching {
+            client.lastLocation.addOnSuccessListener { location -> publishLastKnown(location) }
+            requested = true
+        }
+        runCatching {
+            // Yüksek doğruluk: GPS/Wi-Fi birleşimi
+            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token)
+                .addOnSuccessListener { location -> location?.let { publish(it) } }
+            requested = true
+        }
+        runCatching {
+            // Düşük güç: yalnızca Wi-Fi/baz istasyonu — GPS sabitleyemese bile iç mekânda saniyeler içinde dönebilir
+            client.getCurrentLocation(Priority.PRIORITY_LOW_POWER, CancellationTokenSource().token)
+                .addOnSuccessListener { location -> location?.let { publish(it) } }
+            requested = true
+        }
+        return requested
     }
 
     private fun stopFused() {
@@ -127,26 +158,37 @@ class DeviceLocationTracker(context: Context) {
     // Android LocationManager (yedek / GPS sağlayıcı)
     // ------------------------------------------------------------------
 
+    private fun hasEnabledClassicProvider(): Boolean {
+        val lm = manager ?: return false
+        return CLASSIC_PROVIDERS.any { provider ->
+            runCatching { lm.isProviderEnabled(provider) }.getOrDefault(false)
+        }
+    }
+
+    /** GPS / ağ / pasif sağlayıcıların son bilinen konumlarını (en yeniden eskiye) yayınlar. */
+    @SuppressLint("MissingPermission")
+    private fun scanLastKnownClassic() {
+        val lm = manager ?: return
+        val now = System.currentTimeMillis()
+        CLASSIC_PROVIDERS
+            .filter { provider -> runCatching { lm.isProviderEnabled(provider) }.getOrDefault(false) }
+            .mapNotNull { provider -> runCatching { lm.getLastKnownLocation(provider) }.getOrNull() }
+            .filter { now - it.time in -60_000L..MAX_LAST_KNOWN_AGE_MS }
+            .sortedByDescending { it.time }
+            .forEach { publishLastKnown(it) }
+    }
+
     @SuppressLint("MissingPermission")
     private fun startClassic(): Boolean {
         val lm = manager ?: return false
         if (listener != null) return true
-        val providers = listOf(
-            LocationManager.GPS_PROVIDER,
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.PASSIVE_PROVIDER
-        ).filter { provider -> runCatching { lm.isProviderEnabled(provider) }.getOrDefault(false) }
+        val providers = CLASSIC_PROVIDERS.filter { provider ->
+            runCatching { lm.isProviderEnabled(provider) }.getOrDefault(false)
+        }
         if (providers.isEmpty()) return false
 
-        // Son bilinen konumla anında başlangıç değeri (10 dakikadan eski değilse).
-        val now = System.currentTimeMillis()
-        val lastKnown = providers
-            .mapNotNull { provider -> runCatching { lm.getLastKnownLocation(provider) }.getOrNull() }
-            .filter { now - it.time in 0..(10 * 60_000L) }
-            .maxByOrNull { it.time }
-        if (lastKnown != null && _location.value == null) {
-            publish(lastKnown)
-        }
+        // Son bilinen konumla anında başlangıç değeri
+        scanLastKnownClassic()
 
         val newListener = LocationListener { location -> publish(location) }
         listener = newListener
@@ -170,6 +212,20 @@ class DeviceLocationTracker(context: Context) {
     // ------------------------------------------------------------------
     // Ortak yayın
     // ------------------------------------------------------------------
+
+    /**
+     * Son bilinen (muhtemelen eski) konumu yayınlar: canlı bir sabitleme gelene kadar başlangıç noktası
+     * "Taksim" gibi alakasız bir yer olmasın diye en fazla [MAX_LAST_KNOWN_AGE_MS] eski kayıt kabul edilir.
+     * Zaten canlı bir konum varsa eski kayıt onun üzerine yazılmaz.
+     */
+    private fun publishLastKnown(location: Location?) {
+        if (location == null) return
+        val age = System.currentTimeMillis() - location.time
+        if (age > MAX_LAST_KNOWN_AGE_MS) return
+        val current = _location.value
+        if (current != null && age > 60_000L) return
+        publish(location)
+    }
 
     private fun publish(location: Location) {
         val accuracy = if (location.hasAccuracy()) location.accuracy else null
@@ -202,5 +258,16 @@ class DeviceLocationTracker(context: Context) {
             appContext, Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
         return fine || coarse
+    }
+
+    companion object {
+        private val CLASSIC_PROVIDERS = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER
+        )
+
+        /** Son bilinen konumun kabul edilecek en fazla yaşı (2 saat). */
+        const val MAX_LAST_KNOWN_AGE_MS = 2 * 60 * 60 * 1000L
     }
 }

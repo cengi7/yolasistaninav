@@ -368,7 +368,7 @@ fun HomeScreen(
                                     gpsFix -> viewModel.focusOnUser()
                                     !state.locationPermissionGranted || !state.preciseLocationGranted -> requestLocationPermission()
                                     state.locationError != null -> openLocationSettings()
-                                    else -> Unit
+                                    else -> viewModel.focusOnUser()
                                 }
                             }
                         )

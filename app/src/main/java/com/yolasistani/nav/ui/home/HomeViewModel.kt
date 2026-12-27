@@ -89,6 +89,7 @@ class HomeViewModel : ViewModel() {
     private var searchJob: Job? = null
     private var calculationGeneration = 0
     private var locationJob: Job? = null
+    private var locationHintJob: Job? = null
 
     /** Başlangıç ve hedefin bu mesafeden yakın olması "aynı nokta" sayılır. */
     private val samePointThresholdMeters = 40.0
@@ -303,10 +304,27 @@ class HomeViewModel : ViewModel() {
         }
     }
 
-    /** Haritayı kullanıcının son GPS konumuna ortalar. */
+    /** "Konumuma git": sabitleme varsa haritayı oraya getirir; yoksa anında taze sabitleme ister. */
     fun focusOnUser() {
-        if (_uiState.value.userLocation == null) return
-        _uiState.update { it.copy(userLocationFocusKey = it.userLocationFocusKey + 1) }
+        val state = _uiState.value
+        if (state.userLocation != null) {
+            _uiState.update { it.copy(userLocationFocusKey = it.userLocationFocusKey + 1) }
+            return
+        }
+        if (!state.locationPermissionGranted) {
+            _uiState.update { it.copy(statusMessage = "Konum izni verilmedi. Haritayı konumunuza getirmek için izin verin.") }
+            return
+        }
+        val refreshing = runCatching { ServiceLocator.locationTracker.refresh() }.getOrDefault(false)
+        _uiState.update {
+            it.copy(
+                statusMessage = if (refreshing) {
+                    "Konumunuz aranıyor… sabitlenince harita oraya gidecek ve rota oradan başlayacak."
+                } else {
+                    "Konum servisi kapalı görünüyor. Telefon ayarlarından Konum'u açın."
+                }
+            )
+        }
     }
 
     private fun startUserLocationTracking() {
@@ -327,6 +345,26 @@ class HomeViewModel : ViewModel() {
                 tracker.location.collect { fix -> if (fix != null) applyUserLocation(fix) }
             }
         }
+        startLocationHintTimer()
+    }
+
+    /** Uzun süre sabitleme gelmezse telefonda yapılması gerekenleri kullanıcıya hatırlatır. */
+    private fun startLocationHintTimer() {
+        locationHintJob?.cancel()
+        locationHintJob = viewModelScope.launch {
+            delay(15_000L)
+            if (_uiState.value.userLocation != null) return@launch
+            // Bir kez daha taze sabitleme dene
+            runCatching { ServiceLocator.locationTracker.refresh() }
+            delay(10_000L)
+            if (_uiState.value.userLocation == null) {
+                _uiState.update {
+                    it.copy(
+                        statusMessage = "GPS hâlâ sabitlenmedi. Bina içindeyseniz: telefon Ayarlar → Konum → \"Google Konum Doğruluğu / Wi-Fi ile tarama\" seçeneğini açın; ya da pencere kenarına / açık alana çıkın."
+                    )
+                }
+            }
+        }
     }
 
     private fun applyUserLocation(fix: DeviceLocation) {
@@ -337,11 +375,16 @@ class HomeViewModel : ViewModel() {
         val accuracyImprovement = (state.userAccuracyMeters ?: Float.MAX_VALUE) - (fix.accuracyMeters ?: Float.MAX_VALUE)
         if (!firstFix && movedMeters > 5_000.0 && (fix.accuracyMeters ?: 0f) > 1_000f) return
 
+        val ageSeconds = ((System.currentTimeMillis() - fix.timeMillis) / 1000L).coerceAtLeast(0L)
         val newOrigin = Place(
             id = USER_LOCATION_PLACE_ID,
             name = "Mevcut Konumum",
             subtitle = buildString {
-                append("GPS konumu")
+                when {
+                    ageSeconds >= 3600 -> append("Son bilinen konum (${ageSeconds / 3600} saat önce)")
+                    ageSeconds >= 120 -> append("Son bilinen konum (${ageSeconds / 60} dk önce)")
+                    else -> append("GPS konumu")
+                }
                 fix.accuracyMeters?.let { append(" • doğruluk ±${it.roundToInt()} m") }
             },
             position = fix.position,
