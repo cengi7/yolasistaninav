@@ -202,7 +202,7 @@ fun HomeScreen(
                             },
                         placeholder = {
                             Text(
-                                text = "Nereye gidiyoruz? (örn. Otogar, Topkapı)",
+                                text = "Adres, sokak, plaza veya işletme ara (örn. Kıble Sokak, Ataşehir Fortis)",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -263,7 +263,7 @@ fun HomeScreen(
                     ) {
                         Column {
                             Text(
-                                text = if (state.searchQuery.isBlank()) "Son aramalar" else "Adres sonuçları",
+                                text = if (state.searchQuery.isBlank()) "Son aramalar" else "Adres ve yer sonuçları",
                                 modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -273,7 +273,8 @@ fun HomeScreen(
                                     text = if (state.isSearching) {
                                         "Aranıyor…"
                                     } else {
-                                        "Sonuç bulunamadı. Sokak/yer adını kontrol edin; adres araması için internet bağlantısı gerekir."
+                                        "Sonuç bulunamadı. Sokak, mahalle ya da işletme/plaza adını farklı yazmayı deneyin " +
+                                            "(örn. \"Kıble Sokak Ataşehir\"); adres araması için internet bağlantısı gerekir."
                                     },
                                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 14.dp),
                                     style = MaterialTheme.typography.bodySmall,
@@ -284,7 +285,30 @@ fun HomeScreen(
                                     items(state.searchResults, key = { it.id }) { place: Place ->
                                         ListItem(
                                             headlineContent = {
-                                                Text(place.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        place.name,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    val badge = place.category?.takeIf { it.isPoi }?.label
+                                                    if (badge != null) {
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Surface(
+                                                            shape = RoundedCornerShape(50),
+                                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                                        ) {
+                                                            Text(
+                                                                badge,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                maxLines = 1
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             },
                                             supportingContent = {
                                                 Text(
@@ -530,9 +554,16 @@ private fun buildMapRenderState(state: HomeUiState, darkTheme: Boolean): MapRend
         }
     }
 
-    val fitPoints = selected?.polyline ?: result?.options?.firstOrNull()?.polyline ?: emptyList()
     val destination = state.destination
-    val fitKey = if (destination == null || state.isCalculatingRoutes || result == null) {
+    // Rota hazır değilken (hesaplanıyor / sonuç yok) bile başlangıç ve hedef birlikte çerçevelenir;
+    // böylece hedef seçilir seçilmez bitiş çizgisi (damalı bayrak) haritada görünür.
+    val fitPoints = when {
+        selected != null -> selected.polyline
+        result?.options?.firstOrNull() != null -> result.options.first().polyline
+        destination != null -> listOf(state.origin.position, destination.position)
+        else -> emptyList()
+    }
+    val fitKey = if (destination == null) {
         null
     } else {
         // Başlangıç GPS ile değiştiğinde de harita yeni rotaya sığsın diye koordinatlar da anahtara dahildir.
@@ -541,7 +572,7 @@ private fun buildMapRenderState(state: HomeUiState, darkTheme: Boolean): MapRend
             state.origin.position.lat,
             state.origin.position.lng,
             destination.id,
-            result.options.joinToString(",") { it.id },
+            result?.options?.joinToString(",") { it.id }.orEmpty(),
             state.selectedVehicle.name
         )
     }
@@ -552,6 +583,7 @@ private fun buildMapRenderState(state: HomeUiState, darkTheme: Boolean): MapRend
         // Başlangıç gerçek GPS konumuysa mavi nokta zaten gösterilir; ayrıca başlangıç pinine gerek yok.
         startPoint = if (state.originIsUserLocation) null else state.origin.position,
         destinationPoint = destination?.position,
+        destinationLabel = destination?.name,
         userLocation = state.userLocation,
         userFocusKey = state.userLocationFocusKey,
         fitKey = fitKey,
@@ -796,6 +828,13 @@ private fun RoutePreviewPanel(
                 Text(
                     text = "Trafik bilgisi alınıyor…",
                     style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (state.trafficUnavailable) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Trafik bilgisi alınamadı — rota tek renk gösteriliyor.",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

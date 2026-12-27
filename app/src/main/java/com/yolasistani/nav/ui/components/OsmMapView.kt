@@ -48,6 +48,8 @@ data class MapRenderState(
     val hazards: List<MapHazard> = emptyList(),
     val startPoint: LatLng? = null,
     val destinationPoint: LatLng? = null,
+    /** Hedef işaretine dokununca açılan bilgi balonunun başlığı (genelde seçilen yerin adı). */
+    val destinationLabel: String? = null,
     /** Telefondan gelen gerçek GPS konumu (mavi nokta). */
     val userLocation: LatLng? = null,
     /** Değiştiğinde harita kamerası [userLocation] noktasına kaydırılır (rota sığdırma yoksa). */
@@ -196,16 +198,16 @@ class MapController {
             }
         }
 
-        // Hedef işareti
-        if (state.destinationPoint != previous?.destinationPoint) {
+        // Hedef işareti: damalı "bitiş çizgisi" bayrağı (direğin ucu hedef koordinatına oturur)
+        if (state.destinationPoint != previous?.destinationPoint || state.destinationLabel != previous?.destinationLabel) {
             destinationMarker?.let { map.overlays.remove(it) }
             destinationMarker = state.destinationPoint?.let { point ->
                 Marker(map).apply {
                     position = GeoPoint(point.lat, point.lng)
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                    icon = ContextCompat.getDrawable(map.context, R.drawable.ic_pin_dest)?.mutate()
-                    setInfoWindowAnchor(Marker.ANCHOR_CENTER, 0.2f)
-                    title = "Hedef"
+                    setAnchor(0.475f, 1.0f)
+                    icon = ContextCompat.getDrawable(map.context, R.drawable.ic_finish_flag)?.mutate()
+                    setInfoWindowAnchor(Marker.ANCHOR_CENTER, 0.05f)
+                    title = state.destinationLabel?.takeIf { it.isNotBlank() } ?: "Hedef (bitiş çizgisi)"
                     setOnMarkerClickListener { m, _ ->
                         m.showInfoWindow()
                         true

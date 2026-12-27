@@ -163,6 +163,9 @@ fun NavigationScreen(
     }
     val renderState = MapRenderState(
         routes = routeLines,
+        // Rotanın son noktasında damalı bitiş çizgisi bayrağı
+        destinationPoint = if (state.hasRoute) state.polyline.lastOrNull() else null,
+        destinationLabel = state.destinationName.ifBlank { null },
         vehicle = if (state.hasRoute) VehicleMarkerState(state.position, state.heading) else null,
         followVehicle = state.hasRoute && state.followVehicle,
         nightMode = darkTheme

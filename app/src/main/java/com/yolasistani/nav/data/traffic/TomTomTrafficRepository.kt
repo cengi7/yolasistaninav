@@ -9,6 +9,11 @@ import com.yolasistani.nav.domain.model.pointAlongPolyline
 import com.yolasistani.nav.domain.model.polylineLengthMeters
 import com.yolasistani.nav.domain.repository.TrafficRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.Locale
@@ -35,9 +40,17 @@ class TomTomTrafficRepository(
         if (total < 150.0) return@withContext emptyList()
 
         val sampleDistances = sampleTrafficDistances(polyline)
-        val levels = sampleDistances.map { distance ->
-            val point = pointAlongPolyline(polyline, distance).first
-            runCatching { fetchLevel(point) }.getOrNull()
+        // Örnekler en fazla 6'sı aynı anda olacak şekilde paralel istenir (toplam süre ~1-2 saniye)
+        val gate = Semaphore(6)
+        val levels = coroutineScope {
+            sampleDistances.map { distance ->
+                async {
+                    gate.withPermit {
+                        val point = pointAlongPolyline(polyline, distance).first
+                        runCatching { fetchLevel(point) }.getOrNull()
+                    }
+                }
+            }.awaitAll()
         }
         buildTrafficSpans(polyline, sampleDistances, levels)
     }

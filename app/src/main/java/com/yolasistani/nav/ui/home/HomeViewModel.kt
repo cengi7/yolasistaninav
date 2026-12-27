@@ -64,7 +64,9 @@ data class HomeUiState(
     /** Son seçilen hedefler (arama kutusu boşken ilk 5 olarak gösterilir). */
     val recentPlaces: List<Place> = emptyList(),
     /** Seçili rotanın trafik verisi alınıyor mu? (TomTom anahtarı yoksa hiç true olmaz.) */
-    val isLoadingTraffic: Boolean = false
+    val isLoadingTraffic: Boolean = false,
+    /** Trafik servisi yapılandırılmış ama veri alınamadıysa true (rota tek renk kalır). */
+    val trafficUnavailable: Boolean = false
 ) {
     val profile: VehicleProfile
         get() = profiles[selectedVehicle] ?: VehicleProfile.defaultFor(selectedVehicle)
@@ -187,6 +189,7 @@ class HomeViewModel : ViewModel() {
                 selectedRouteId = null,
                 isCalculatingRoutes = false,
                 isLoadingTraffic = false,
+                trafficUnavailable = false,
                 statusMessage = null,
                 originPinnedByUser = false,
                 origin = if (current.userLocation != null) {
@@ -517,7 +520,7 @@ class HomeViewModel : ViewModel() {
         calculationGeneration++
         val generation = calculationGeneration
         trafficJob?.cancel()
-        _uiState.update { it.copy(isLoadingTraffic = false) }
+        _uiState.update { it.copy(isLoadingTraffic = false, trafficUnavailable = false) }
 
         // Başlangıç ve hedef aynı yerdeyse 0 metrelik "varış" rotası üretmek yerine kullanıcıyı uyar.
         if (state.origin.position.distanceMetersTo(destination.position) < samePointThresholdMeters) {
@@ -589,17 +592,18 @@ class HomeViewModel : ViewModel() {
         val key = trafficKey(route)
         val cached = trafficCache[key]
         if (cached != null) {
+            _uiState.update { it.copy(trafficUnavailable = cached.isEmpty()) }
             applyTrafficSpans(route.id, cached)
             return
         }
         trafficJob?.cancel()
         val generation = calculationGeneration
         trafficJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingTraffic = true) }
+            _uiState.update { it.copy(isLoadingTraffic = true, trafficUnavailable = false) }
             val spans = runCatching { repository.getTraffic(route.polyline) }.getOrDefault(emptyList())
             if (generation != calculationGeneration) return@launch
             trafficCache[key] = spans
-            _uiState.update { it.copy(isLoadingTraffic = false) }
+            _uiState.update { it.copy(isLoadingTraffic = false, trafficUnavailable = spans.isEmpty()) }
             applyTrafficSpans(route.id, spans)
         }
     }

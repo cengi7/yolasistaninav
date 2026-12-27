@@ -10,7 +10,7 @@ Kamyon, minibüs, motosiklet ve otomobil için **araç tipine özel akıllı rot
 - **Konum:** Başlangıç noktası telefonun **gerçek GPS konumudur** (haritada mavi nokta). Konum kaynağı: Google Play Services **Fused Location Provider** (GPS + Wi-Fi + baz istasyonu; bina içinde/soğuk başlangıçta hızlı sabitler) ve yedeğinde Android `LocationManager`. Android 12+'da izin "Hassas konum" seçilmelidir; "Yaklaşık" seçilirse uygulama uyarı gösterir. Konum kapalıysa rozet "Konum kapalı" der, dokununca konum ayarları açılır.
 - **Rota motoru:** Varsayılan `Canlı (İnternet + OSM)` — gerçek sokak ağında birincil rota + 2 alternatif rota, süre/mesafe/ETA. Tek dokunuşla `Demo (Çevrimdışı)` İstanbul ağına geçilebilir; canlı mod erişilemezse otomatik demo motora düşülür (konum İstanbul merkez dışındaysa uydurma rota üretilmez, uyarı gösterilir).
 - **Trafik renkleri (isteğe bağlı, TomTom):** `ApiConfig.kt` içindeki `TOMTOM_API_KEY` doldurulursa rota çizgisi **gerçek anlık trafik akışına** göre boyanır: **yeşil** (akıcı, anlık hız ≥ serbest akış hızının %80'i), **sarı** (hafif, %60-80), **turuncu** (yoğun, %40-60), **kırmızı** (ağır/ kapalı, <%40). Anahtar boşsa hiçbir istek yapılmaz, rota mavi kalır — uygulama asla uydurma trafik rengi göstermez. Anahtar developer.tomtom.com'dan ücretsiz alınır (ücretsiz katman ~2.500 istek/gün); rota başına en fazla 24 örnek (~600 m'de bir) istenir, sonuç oturum boyunca önbelleklenir; panelde renk lejantı "Trafik: TomTom" notuyla görünür. Renkler hem rota önizlemede hem aktif navigasyonda uygulanır.
-- **Arama:** Gerçek OpenStreetMap (Nominatim) sonuçları; kullanıcı konumunun çevresi `viewbox` ile önceliklendirilir (örn. İstanbul'dayken "1121. Sokak" yazınca önce İstanbul'daki 1121. Sokaklar listelenir). Koda gömülü demo yer listesi (Taksim, Eminönü…) aramada kullanılmaz. Arama kutusu boşken dokununca son 5 aranan hedefi "Son aramalar" olarak gösterir (DataStore'da saklanır).
+- **Arama:** Gerçek OpenStreetMap sonuçları — **Photon** (yazarken tamamlama + işletme/POI araması) ve **Nominatim** (adres) paralel çağrılıp tek listede puanlanır. Sokak/cadde, mahalle + sokak, apartman adı, plaza/şirket/AVM ve kafe/restoran/market/eczane gibi işletmeler aranabilir; sonuçlar tür rozetiyle listelenir (Kafe, Şirket / Ofis, AVM…). Türkçe karakter ve büyük/küçük harf farkı gözetilmez ("atasehir" = "Ataşehir"), kısaltmalar açılır ("kıble sk." → "kıble Sokak"), ekleri ("Ataşehir'de", "Kadıköydeki") ve küçük yazım hatalarını tolere eder. Çok kelimeli sorguda ilk tur zayıf kalırsa ilk/son kelime il/ilçe/mahalle çıpası olarak çözülür, kalan kelimeler o bölgenin çevresinde aranır (örn. "ataşehir fortis" → Ataşehir çevresinde Fortis). Kullanıcı konumu sonuç sıralamasında mesafe bonusu verir. Seçilen hedef haritada **damalı bitiş çizgisi bayrağıyla** işaretlenir, harita başlangıç ve hedefi çerçeveler; "Başla" ile navigasyon başlar. Koda gömülü demo yer listesi (Taksim, Eminönü…) aramada kullanılmaz. Arama kutusu boşken dokununca son 5 aranan hedefi "Son aramalar" olarak gösterir (DataStore'da saklanır).
 
 ---
 
@@ -39,7 +39,9 @@ Kamyon, minibüs, motosiklet ve otomobil için **araç tipine özel akıllı rot
 ### Harici servis istemcileri
 - `LiveRoutingRepository` — açık kaynak, OpenStreetMap tabanlı canlı rota servisi istemcisi: `POST /route` (costing `auto`, `motorcycle`, `truck`; truck için height/width/length/weight/axle_load/hazmat), polyline6 çözümü, alternatif rotalar, Türkçe talimatlar. Hata olursa otomatik demo motora düşer.
 - `OverpassHazardRepository` — İstanbul sınırlarında `maxheight`, `maxweight`, `maxwidth`, `maxlength`, `smoothness`, `surface`, `height_restrictor` etiketlerini çeker.
-- `NominatimGeocodingRepository` — İstanbul içi adres arama (`viewbox` + `bounded=1`).
+- `NominatimGeocodingRepository` — Türkiye geneli adres/yer arama (`countrycodes=tr`, kullanıcı konumu `viewbox` önceliği, kategori çözümleme; kullanım kuralları için 1,1 sn'lik istek aralığı).
+- `PhotonGeocodingRepository` — yazarken tamamlama ve işletme/POI araması (kafe, plaza, şirket, market, otel…); kullanıcı konumuna `lat/lon/zoom` önceliği, Türkiye dışı sonuçlar ayıklanır.
+- `SmartGeocodingRepository` + `SearchQueryNormalizer` / `SearchRanker` — iki kaynağı birleştirir; Türkçe normalizasyon, kısaltma açma, ek/ yazım hatası toleransı, puanlama, kopya ayıklama ve "ilçe + işletme" gibi çok kelimeli sorgularda konum çıpalı ikinci arama turu.
 
 ---
 
@@ -69,7 +71,8 @@ YolAsistaniNav/
         │   │   │   ├── location/DeviceLocationTracker.kt   # gerçek GPS konumu (Fused Location + LocationManager)
         │   │   │   ├── traffic/TomTomTrafficRepository.kt   # rota trafik rengi (TomTom Traffic Flow)
         │   │   │   ├── hazards/OverpassHazardRepository.kt
-        │   │   │   ├── geocoding/GeocodingRepositories.kt
+        │   │   │   ├── geocoding/GeocodingRepositories.kt   # Nominatim + Photon + akıllı birleştirme
+        │   │   │   ├── geocoding/SearchQuery.kt             # Türkçe normalizasyon, kısaltma, puanlama
         │   │   │   ├── profile/DataStoreSettingsRepository.kt
         │   │   │   ├── tts/TtsManager.kt
         │   │   │   └── Coordinators.kt              # mod seçimi + demo fallback
@@ -98,9 +101,9 @@ YolAsistaniNav/
    `adb install -r app\build\outputs\apk\debug\app-debug.apk`
    (APK repoda saklanmaz; her sürümde derlenir.)
 2. **Açılış:** İlk açılışta **konum izni** istenir → "Uygulama kullanımdayken izin ver" ve **"Hassas konum"** seç (Yaklaşık seçilirse rozet "Hassas konum izni" olur, dokunup hassasa çevir). Üstte **GPS ±X m** rozeti çıkınca başlangıç telefonun bulunduğu yerdir (`Mevcut Konumum`) ve haritada mavi nokta görünür. Varsayılan hedef Büyük İstanbul Otogarı'dır; panelde bu rotanın süresi, mesafesi ve alternatif rota kartları otomatik gelir.
-3. **Hedef seç:** Arama çubuğuna sokak/yer adı yaz (örn. "1121. Sokak" — bulunduğun ilçeye yakın sonuçlar üstte; örn. "Kızılay Ankara") veya haritada bir noktaya **uzun bas**. Rota birincil + alternatif kartlarla anında güncellenir. Arama çubuğu boşken dokununca son 5 aranan hedef listelenir.
+3. **Hedef seç:** Arama çubuğuna sokak, adres, mahalle + sokak ya da işletme/plaza adı yaz (örn. "1121. Sokak", "Kıble Sokak Ataşehir", "Ataşehir Fortis", "Kahve Dünyası Kadıköy") — kullanıcının konumuna yakın sonuçlar üstte, işletmeler tür rozetiyle (Kafe, AVM, Şirket / Ofis…) listelenir. Sonucu seçince hedef haritada **damalı bitiş çizgisi bayrağıyla** işaretlenir ve harita başlangıç–hedefi çerçeveler; rota birincil + alternatif kartlarla anında güncellenir. Haritada bir noktaya **uzun basarak** da hedef seçilebilir. Arama çubuğu boşken dokununca son 5 aranan hedef listelenir.
 4. **Başla / Bitir:** **Başla** gerçek GPS ile turn-by-turn navigasyonu başlatır (ekranı kapatmasan iyi olur; ön plan bildirimi açılır). Navigasyon ekranında sağ üstteki ✕ kapatır; hedefe varınca çıkan **Navigasyonu Bitir** düğmesi de aynı işi yapar. Her iki durumda ana ekrana dönülür, önceki rota temizlenir ve yeni hedef arayabilirsin.
-5. **Kendi API anahtarın / sunucun & derleme:** `app/src/main/java/com/yolasistani/nav/data/remote/ApiConfig.kt` dosyasını düzenle — `ROUTING_BASE_URL` (varsayılan herkese açık açık kaynak rota sunucusu), `ROUTING_API_KEY` (boşsa gönderilmez), `OVERPASS_URL`, `NOMINATIM_BASE_URL`, `TOMTOM_API_KEY` (trafik renkleri için; boşsa kapalı). Komut satırından derleme (Android Studio'nun kendi JDK'sı yeterli):
+5. **Kendi API anahtarın / sunucun & derleme:** `app/src/main/java/com/yolasistani/nav/data/remote/ApiConfig.kt` dosyasını düzenle — `ROUTING_BASE_URL` (varsayılan herkese açık açık kaynak rota sunucusu), `ROUTING_API_KEY` (boşsa gönderilmez), `OVERPASS_URL`, `NOMINATIM_BASE_URL`, `PHOTON_BASE_URL`, `TOMTOM_API_KEY` (trafik renkleri için; boşsa kapalı). Komut satırından derleme (Android Studio'nun kendi JDK'sı yeterli):
    ```bash
    set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr
    set ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk
@@ -142,4 +145,4 @@ YolAsistaniNav/
 - OpenStreetMap karo kullanım kuralları gereği osmdroid `User-Agent` değeri uygulama paketiyle tanımlanmıştır.
 - Konum izleyici (`DeviceLocationTracker`) uygulama süreci boyunca aktiftir; hem ana ekran (başlangıç + mavi nokta) hem navigasyon ekranı aynı akışı paylaşır.
 - Taze GPS sabitlemesi beklemede kalırsa telefonun son bilinen konumu (en fazla 2 saat eski; "Son bilinen konum (X dk önce)" notuyla) başlangıç olarak kullanılır; "konumuma git" düğmesine basmak anında taze sabitleme ister (Fused: yüksek doğruluk + düşük güç/Wi-Fi, ayrıca LocationManager son bilinen taraması). 15+10 sn içinde sabitleme gelmezse telefon ayarları için yönlendirici mesaj gösterilir.
-- Adres araması Nominatim kullanım kurallarına uyar: 450 ms debounce + `User-Agent` başlığı; sonuçlar `countrycodes=tr` ile sınırlıdır.
+- Adres araması Nominatim kullanım kurallarına uyar: 450 ms debounce + `User-Agent` başlığı + en az 1,1 sn istek aralığı; sonuçlar `countrycodes=tr` ile sınırlıdır. Photon ve Nominatim paralel çağrılır; Photon yanıt vermezse Nominatim sonuçları tek başına kullanılır.

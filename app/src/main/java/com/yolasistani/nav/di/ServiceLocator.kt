@@ -6,6 +6,8 @@ import com.yolasistani.nav.data.HazardCoordinator
 import com.yolasistani.nav.data.RoutingCoordinator
 import com.yolasistani.nav.data.geocoding.DemoGeocodingRepository
 import com.yolasistani.nav.data.geocoding.NominatimGeocodingRepository
+import com.yolasistani.nav.data.geocoding.PhotonGeocodingRepository
+import com.yolasistani.nav.data.geocoding.SmartGeocodingRepository
 import com.yolasistani.nav.data.hazards.DemoHazardRepository
 import com.yolasistani.nav.data.hazards.OverpassHazardRepository
 import com.yolasistani.nav.data.location.DeviceLocationTracker
@@ -77,6 +79,11 @@ object ServiceLocator {
 
     val nominatimGeocoding: GeocodingRepository by lazy { NominatimGeocodingRepository() }
 
+    val photonGeocoding: GeocodingRepository by lazy { PhotonGeocodingRepository() }
+
+    /** Photon + Nominatim sonuçlarını birleştirip Türkçe'ye duyarlı biçimde puanlayan akıllı arama. */
+    val smartGeocoding: GeocodingRepository by lazy { SmartGeocodingRepository(photonGeocoding, nominatimGeocoding) }
+
     val routingCoordinator: RoutingCoordinator by lazy {
         RoutingCoordinator(demoRoutingRepository, liveRoutingRepository)
     }
@@ -86,7 +93,7 @@ object ServiceLocator {
     }
 
     val geocodingCoordinator: GeocodingCoordinator by lazy {
-        GeocodingCoordinator(demoGeocoding, nominatimGeocoding)
+        GeocodingCoordinator(demoGeocoding, smartGeocoding)
     }
 
     val ttsManager: TtsManager by lazy { TtsManager(requireContext()) }

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hedef (bitiş çizgisi) işareti: damalı bayrak. Direğin ucu haritadaki hedef noktasına oturur. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="40dp"
+    android:height="48dp"
+    android:viewportWidth="40"
+    android:viewportHeight="48">
+    <!-- Gölge -->
+    <path
+        android:fillColor="#33000000"
+        android:pathData="M13,44.5 h12 a2,2 0 0 1 -12,0 z" />
+    <!-- Direk -->
+    <path
+        android:fillColor="#263238"
+        android:pathData="M17.9,3 h2.2 v41 a1.1,1.1 0 0 1 -2.2,0 z" />
+    <!-- Bayrak zemini (beyaz) ve çerçevesi -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#263238"
+        android:strokeWidth="1.2"
+        android:pathData="M20,4 h18 v18 h-18 z" />
+    <!-- Damalı desen (siyah kareler) -->
+    <path
+        android:fillColor="#111111"
+        android:pathData="M20.6,4.6 h5.8 v8.6 h-5.8 z M32.2,4.6 h5.2 v8.6 h-5.2 z M26.4,13.2 h5.8 v8.2 h-5.8 z" />
+    <!-- Direk tepesi -->
+    <path
+        android:fillColor="#263238"
+        android:pathData="M19,1.6 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
+</vector>

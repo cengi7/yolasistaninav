@@ -212,13 +212,114 @@ data class RoadEdge(
     val hazardIds: List<String> = emptyList()
 )
 
+/** Arama sonucunun OpenStreetMap türüne göre insan okunur kategorisi (liste rozetleri ve sıralama için). */
+enum class PlaceCategory(val label: String) {
+    /** İl / ilçe / mahalle gibi idari alanlar; çok kelimeli aramada konum çıpası olarak kullanılır. */
+    AREA("Bölge"),
+    /** Sokak, cadde, bulvar. */
+    ADDRESS("Adres"),
+    /** Apartman / iş hanı gibi binalar. */
+    BUILDING("Bina"),
+    CAFE("Kafe"),
+    RESTAURANT("Restoran"),
+    SHOP("Mağaza"),
+    MALL("AVM"),
+    COMPANY("Şirket / Ofis"),
+    HOTEL("Otel"),
+    FUEL("Benzinlik"),
+    PHARMACY("Eczane"),
+    HEALTH("Sağlık"),
+    BANK("Banka"),
+    PARKING("Otopark"),
+    EDUCATION("Eğitim"),
+    WORSHIP("İbadet Yeri"),
+    PARK("Park"),
+    TRANSPORT("Ulaşım"),
+    OTHER("İşletme");
+
+    /** Listede rozet olarak gösterilmeye değer işletme/tesis türleri. */
+    val isPoi: Boolean
+        get() = this != AREA && this != ADDRESS && this != BUILDING
+
+    companion object {
+        private val cafeValues = setOf("cafe", "coffee_shop", "ice_cream")
+        private val restaurantValues = setOf("restaurant", "fast_food", "food_court", "bar", "pub", "biergarten")
+        private val shopValues = setOf(
+            "supermarket", "convenience", "bakery", "butcher", "greengrocer", "clothes", "shoes",
+            "electronics", "mobile_phone", "furniture", "hardware", "doityourself", "jewelry",
+            "hairdresser", "beauty", "books", "stationery", "florist", "pet", "gift", "toys",
+            "bicycle", "car", "car_repair", "car_parts", "tobacco", "alcohol", "cosmetics",
+            "sports", "optician", "bag", "department_store", "kiosk", "mall"
+        )
+        private val healthValues = setOf("hospital", "clinic", "doctors", "dentist", "veterinary")
+        private val educationValues = setOf("school", "university", "college", "kindergarten", "library")
+        private val transportValues = setOf(
+            "bus_stop", "bus_station", "platform", "stop", "station", "halt", "tram_stop",
+            "subway_entrance", "ferry_terminal", "taxi", "aerodrome", "fuel_station"
+        )
+        private val parkValues = setOf("park", "garden", "nature_reserve", "playground", "recreation_ground")
+        private val placeValues = setOf(
+            "city", "town", "village", "hamlet", "suburb", "neighbourhood", "quarter", "borough",
+            "municipality", "county", "state", "province", "region", "locality", "isolated_dwelling", "island"
+        )
+        private val hotelValues = setOf("hotel", "motel", "hostel", "apartment", "guest_house", "resort")
+
+        /** OSM (anahtar, değer) çiftini uygulama kategorisine çevirir; bilinmiyorsa null. */
+        fun fromOsm(key: String?, value: String?): PlaceCategory? {
+            val k = key.orEmpty().lowercase(Locale.US)
+            val v = value.orEmpty().lowercase(Locale.US)
+            return when (k) {
+                "place" -> if (v in placeValues) AREA else null
+                "boundary" -> if (v == "administrative") AREA else null
+                "highway" -> if (v in transportValues) TRANSPORT else ADDRESS
+                "building" -> BUILDING
+                "amenity" -> when (v) {
+                    in cafeValues -> CAFE
+                    in restaurantValues -> RESTAURANT
+                    "pharmacy" -> PHARMACY
+                    in healthValues -> HEALTH
+                    "bank", "atm", "bureau_de_change" -> BANK
+                    "fuel", "charging_station" -> FUEL
+                    "parking" -> PARKING
+                    in educationValues -> EDUCATION
+                    "place_of_worship" -> WORSHIP
+                    in transportValues -> TRANSPORT
+                    "marketplace" -> SHOP
+                    else -> null
+                }
+                "shop" -> when (v) {
+                    "mall" -> MALL
+                    "chemist" -> PHARMACY
+                    in shopValues -> SHOP
+                    else -> OTHER
+                }
+                "office" -> COMPANY
+                "tourism" -> when (v) {
+                    in hotelValues -> HOTEL
+                    "park", "garden" -> PARK
+                    else -> OTHER
+                }
+                "leisure" -> when (v) {
+                    in parkValues -> PARK
+                    else -> OTHER
+                }
+                "railway", "public_transport", "aeroway" -> TRANSPORT
+                "landuse" -> null
+                else -> null
+            }
+        }
+    }
+}
+
 /** Arama sonucu / seçilebilir hedef noktası. */
 data class Place(
     val id: String,
     val name: String,
     val subtitle: String,
     val position: LatLng,
-    val nodeId: String? = null
+    val nodeId: String? = null,
+    /** Arama sonucunun türü (kafe, plaza, sokak, ilçe…); bilinmiyorsa null. */
+    val category: PlaceCategory? = null
 )
 
 enum class ManeuverType {

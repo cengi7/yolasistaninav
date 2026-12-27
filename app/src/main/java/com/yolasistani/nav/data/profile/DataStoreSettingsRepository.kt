@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.yolasistani.nav.domain.model.LatLng
 import com.yolasistani.nav.domain.model.Place
+import com.yolasistani.nav.domain.model.PlaceCategory
 import com.yolasistani.nav.domain.model.RoutingMode
 import com.yolasistani.nav.domain.model.ThemeMode
 import com.yolasistani.nav.domain.model.VehicleProfile
@@ -113,6 +114,7 @@ internal object RecentPlacesJson {
                     .put("lat", place.position.lat)
                     .put("lng", place.position.lng)
                     .put("nodeId", place.nodeId ?: JSONObject.NULL)
+                    .put("category", place.category?.name ?: JSONObject.NULL)
             )
         }
     }.toString()
@@ -130,7 +132,10 @@ internal object RecentPlacesJson {
                     name = name,
                     subtitle = obj.optString("subtitle"),
                     position = LatLng(obj.optDouble("lat", 0.0), obj.optDouble("lng", 0.0)),
-                    nodeId = if (obj.isNull("nodeId")) null else obj.optString("nodeId").takeIf { it.isNotBlank() }
+                    nodeId = if (obj.isNull("nodeId")) null else obj.optString("nodeId").takeIf { it.isNotBlank() },
+                    category = if (obj.isNull("category")) null else runCatching {
+                        PlaceCategory.valueOf(obj.optString("category"))
+                    }.getOrNull()
                 )
             }
         }.getOrDefault(emptyList())

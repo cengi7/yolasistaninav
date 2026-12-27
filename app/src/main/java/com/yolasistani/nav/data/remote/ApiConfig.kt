@@ -22,6 +22,9 @@ object ApiConfig {
     /** OpenStreetMap Nominatim adres arama adresi. */
     const val NOMINATIM_BASE_URL: String = "https://nominatim.openstreetmap.org"
 
+    /** Photon (komoot) arama adresi: yazarken tamamlama ve işletme/POI (kafe, plaza, şirket…) araması. */
+    const val PHOTON_BASE_URL: String = "https://photon.komoot.io"
+
     /** OpenStreetMap kullanım kuralları gereği tanımlayıcı bir User-Agent zorunludur. */
     const val USER_AGENT: String = "YolAsistaniNav/1.0 (Android; https://github.com/cengi7/yolasistaninav)"
 
@@ -51,4 +54,7 @@ object ApiConfig {
 
     /** Rota istekleri için zaman aşımı (ms): başarısız olursa kullanıcı çok beklemeden demo motora düşülür. */
     const val ROUTE_TIMEOUT_MS: Int = 9_000
+
+    /** Adres arama istekleri için zaman aşımı (ms): kullanıcı arama kutusunda uzun süre beklemesin. */
+    const val SEARCH_TIMEOUT_MS: Int = 8_000
 }

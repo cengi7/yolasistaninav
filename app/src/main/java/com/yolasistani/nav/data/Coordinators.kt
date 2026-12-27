@@ -60,16 +60,22 @@ class HazardCoordinator(
 }
 
 /**
- * Adres araması: her zaman gerçek OpenStreetMap (Nominatim) sonuçları döner.
+ * Adres ve yer araması: her zaman gerçek OpenStreetMap sonuçları döner (Photon + Nominatim birleşimi).
  * Kullanıcının konumu ([near]) varsa sonuçlar o çevreye öncelik verir. Koda gömülü demo yer listesi
  * (Taksim, Eminönü vb.) aramada artık kullanılmaz; internet yoksa boş liste döner.
  */
 class GeocodingCoordinator(
     @Suppress("unused") private val demo: GeocodingRepository,
-    private val nominatim: GeocodingRepository
+    private val smart: GeocodingRepository
 ) {
     suspend fun search(query: String, near: LatLng?): List<Place> {
         if (query.isBlank()) return emptyList()
-        return runCatching { nominatim.search(query, near) }.getOrDefault(emptyList())
+        return try {
+            smart.search(query, near)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 }
