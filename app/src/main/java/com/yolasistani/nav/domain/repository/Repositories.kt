@@ -36,9 +36,9 @@ interface HazardRepository {
     suspend fun getHazards(): List<MapHazard>
 }
 
-/** Adres / yer arama deposu (Nominatim veya demo yer listesi). */
+/** Adres / yer arama deposu (Nominatim veya demo yer listesi). [near] verilirse sonuçlar bu noktaya yakın olanlara öncelik verir. */
 interface GeocodingRepository {
-    suspend fun search(query: String): List<Place>
+    suspend fun search(query: String, near: LatLng? = null): List<Place>
 }
 
 /** Araç profilleri ve uygulama tercihlerinin kalıcı deposu (DataStore). */
@@ -48,8 +48,12 @@ interface SettingsRepository {
     fun observeRoutingMode(): Flow<RoutingMode>
     fun observeThemeMode(): Flow<ThemeMode>
 
+    /** Kullanıcının son seçtiği hedefler (arama kutusu boşken "son aramalar" olarak gösterilir). */
+    fun observeRecentPlaces(): Flow<List<Place>>
+
     suspend fun saveProfile(profile: VehicleProfile)
     suspend fun saveSelectedVehicle(type: VehicleType)
     suspend fun saveRoutingMode(mode: RoutingMode)
     suspend fun saveThemeMode(mode: ThemeMode)
+    suspend fun addRecentPlace(place: Place)
 }

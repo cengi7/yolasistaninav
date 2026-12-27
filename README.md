@@ -7,8 +7,9 @@ Kamyon, minibüs, motosiklet ve otomobil için **araç tipine özel akıllı rot
 - **Mimari:** MVVM + katmanlı yapı (`domain`, `data`, `ui`, `service`, `di`)
 - **SDK:** minSdk 26, targetSdk 35, compileSdk 37 · Gradle 9.6 (Kotlin DSL) + Version Catalog (`gradle/libs.versions.toml`)
 - **Harita:** OSMDroid (OpenStreetMap tabanlı, API anahtarı gerekmez) + gece sürüş filtresi
-- **Konum:** Başlangıç noktası telefonun **gerçek GPS konumudur** (Android `LocationManager`; haritada mavi nokta). Konum izni verilmezse başlangıç Taksim kabul edilir.
-- **Rota motoru:** Varsayılan `Canlı (Valhalla + OSM)` — gerçek sokak ağında birincil rota + 2 alternatif rota, süre/mesafe/ETA; arama Türkiye genelinde (Nominatim). Tek dokunuşla `Demo (Çevrimdışı)` İstanbul ağına geçilebilir; canlı mod erişilemezse otomatik demo motora düşülür (konum İstanbul merkez dışındaysa uydurma rota üretilmez, uyarı gösterilir).
+- **Konum:** Başlangıç noktası telefonun **gerçek GPS konumudur** (haritada mavi nokta). Konum kaynağı: Google Play Services **Fused Location Provider** (GPS + Wi-Fi + baz istasyonu; bina içinde/soğuk başlangıçta hızlı sabitler) ve yedeğinde Android `LocationManager`. Android 12+'da izin "Hassas konum" seçilmelidir; "Yaklaşık" seçilirse uygulama uyarı gösterir. Konum kapalıysa rozet "Konum kapalı" der, dokununca konum ayarları açılır.
+- **Rota motoru:** Varsayılan `Canlı (Valhalla + OSM)` — gerçek sokak ağında birincil rota + 2 alternatif rota, süre/mesafe/ETA. Tek dokunuşla `Demo (Çevrimdışı)` İstanbul ağına geçilebilir; canlı mod erişilemezse otomatik demo motora düşülür (konum İstanbul merkez dışındaysa uydurma rota üretilmez, uyarı gösterilir).
+- **Arama:** Gerçek OpenStreetMap (Nominatim) sonuçları; kullanıcı konumunun çevresi `viewbox` ile önceliklendirilir (örn. İstanbul'dayken "1121. Sokak" yazınca önce İstanbul'daki 1121. Sokaklar listelenir). Koda gömülü demo yer listesi (Taksim, Eminönü…) aramada kullanılmaz. Arama kutusu boşken dokununca son 5 aranan hedefi "Son aramalar" olarak gösterir (DataStore'da saklanır).
 
 ---
 
@@ -28,7 +29,7 @@ Kamyon, minibüs, motosiklet ve otomobil için **araç tipine özel akıllı rot
 - Kısıtlama nedeniyle rota değiştiyse kullanıcıya *“Alçak geçit/kısıtlama nedeniyle alternatif güvenli rota oluşturuldu”* bilgisi ve kaçınılan engeller kartı gösterilir.
 
 ### Ekranlar
-1. **Ana Harita & Arama:** üstte arama çubuğu, tek dokunuşla araç tipi çipleri, kritik araç rozeti (`Kamyon • 4.1m / 18t`), **GPS durum rozeti** (`GPS ±12 m` / `GPS aranıyor…` / `Konum izni yok`; sabitlenince dokununca harita konumunuza gider), Demo/Canlı mod ve tema düğmeleri, sağ altta "konumuma git" düğmesi, haritada kırmızı (tehlike) / sarı (uyarı) kısıtlama işaretleri ve kullanıcının gerçek konumu (mavi nokta). Haritada uzun basma hedef seçer.
+1. **Ana Harita & Arama:** üstte arama çubuğu (kutu boşken son 5 arama; yazarken konumunuza yakın adres sonuçları), tek dokunuşla araç tipi çipleri, kritik araç rozeti (`Kamyon • 4.1m / 18t`), **GPS durum rozeti** (`GPS ±12 m` / `GPS aranıyor…` / `Hassas konum izni` / `Konum kapalı`; sabitlenince dokununca harita konumunuza gider), Demo/Canlı mod ve tema düğmeleri, sağ altta "konumuma git" düğmesi, haritada kırmızı (tehlike) / sarı (uyarı) kısıtlama işaretleri ve kullanıcının gerçek konumu (mavi nokta). Haritada uzun basma hedef seçer.
 2. **Rota Önizleme Paneli (alt panel):** başlangıç (`Mevcut Konumum` veya Taksim) → hedef, süre/mesafe/tahmini varış, kaçınılan engeller kartı, yatay kaydırılabilir **alternatif rota karşılaştırma kartları** (her biri kendi süre ve mesafesiyle; birine dokununca haritada seçilir), **Başla** (gerçek GPS ile navigasyon) ve **Simüle Et** düğmeleri. Başlangıç ve hedef aynı noktadaysa 0 metrelik rota yerine "farklı bir hedef seçin" uyarısı çıkar.
 3. **Aktif Navigasyon (Turn-by-Turn):** yüksek kontrastlı dönüş kartı (ok + mesafe + sokak adı), kalan süre, ETA, anlık hız, yuvarlak hız limiti levhası, ilerleme çubuğu, tehlike uyarı bandı, Türkçe TTS anonsları, otomatik gündüz/gece sürüş teması.
 4. **Dahili Simülasyon:** harita üzerinde hareket eden araç (gerçek zamanın 8 katı); kamyon seçildiğinde alçak geçitten sapıp alternatif güvenli rotadan gidişi canlı izlenir. “Duraklat / Rotayı Simüle Et” ile kontrol edilir.
@@ -94,8 +95,8 @@ YolAsistaniNav/
 1. **Telefona kur:** `app\build\outputs\apk\debug\app-debug.apk` dosyasını telefona kopyalayıp aç (bilinmeyen kaynaklara izin ver) ya da USB hata ayıklama açıkken:
    `adb install -r app\build\outputs\apk\debug\app-debug.apk`
    (APK repoda saklanmaz; her sürümde derlenir.)
-2. **Açılış:** İlk açılışta **konum izni** istenir → "Uygulama kullanımdayken izin ver" ve **"Hassas konum"** seç. Üstte **GPS ±X m** rozeti çıkınca başlangıç telefonun bulunduğu yerdir (`Mevcut Konumum`) ve haritada mavi nokta görünür. Varsayılan hedef Büyük İstanbul Otogarı'dır; panelde bu rotanın süresi, mesafesi ve alternatif rota kartları otomatik gelir.
-3. **Hedef seç:** Arama çubuğuna yaz (Canlı Mod'da Türkiye genelinde adres/sokak/yer arar; örn. "Kızılay Ankara") veya haritada bir noktaya **uzun bas**. Rota birincil + alternatif kartlarla anında güncellenir.
+2. **Açılış:** İlk açılışta **konum izni** istenir → "Uygulama kullanımdayken izin ver" ve **"Hassas konum"** seç (Yaklaşık seçilirse rozet "Hassas konum izni" olur, dokunup hassasa çevir). Üstte **GPS ±X m** rozeti çıkınca başlangıç telefonun bulunduğu yerdir (`Mevcut Konumum`) ve haritada mavi nokta görünür. Varsayılan hedef Büyük İstanbul Otogarı'dır; panelde bu rotanın süresi, mesafesi ve alternatif rota kartları otomatik gelir.
+3. **Hedef seç:** Arama çubuğuna sokak/yer adı yaz (örn. "1121. Sokak" — bulunduğun ilçeye yakın sonuçlar üstte; örn. "Kızılay Ankara") veya haritada bir noktaya **uzun bas**. Rota birincil + alternatif kartlarla anında güncellenir. Arama çubuğu boşken dokununca son 5 aranan hedef listelenir.
 4. **Başla / Simüle Et:** **Başla** gerçek GPS ile turn-by-turn navigasyonu başlatır (ekranı kapatmasan iyi olur; ön plan bildirimi açılır). **Simüle Et** aracı rotada 8 kat hızla sürer; demo senaryosunda (Taksim → Otogar, **Kamyon** çipi) aracın alçak geçitten sapıp alternatif güvenli rotadan gidişi izlenir. Konum kapalıysa veya izin yoksa **Başla** yerine **Simüle Et** kullanılabilir.
 5. **Kendi API anahtarın / sunucun & derleme:** `app/src/main/java/com/yolasistani/nav/data/remote/ApiConfig.kt` dosyasını düzenle — `VALHALLA_BASE_URL` (varsayılan herkese açık FOSSGIS sunucusu `https://valhalla1.openstreetmap.de`), `VALHALLA_API_KEY` (boşsa gönderilmez), `OVERPASS_URL`, `NOMINATIM_BASE_URL`. Komut satırından derleme (Android Studio'nun kendi JDK'sı yeterli):
    ```bash
@@ -111,3 +112,5 @@ YolAsistaniNav/
 - Gece modu: Tema düğmesi `Otomatik → Gündüz → Gece` döngüsünde çalışır. `Otomatik`, sistem koyu teması veya 19:00–06:00 saat aralığında koyu temayı ve haritada koyu karo filtresini etkinleştirir.
 - Ön plan servisi (`NavigationForegroundService`, `foregroundServiceType="location"`) navigasyon ekranı açıkken kalıcı bildirim gösterir; ekrandan çıkınca durur. Android 13+ için bildirim izni, Android 14+ için servis yalnızca uygulama ön plandayken başlatılır.
 - OpenStreetMap karo kullanım kuralları gereği osmdroid `User-Agent` değeri uygulama paketiyle tanımlanmıştır.
+- Konum izleyici (`DeviceLocationTracker`) uygulama süreci boyunca aktiftir; hem ana ekran (başlangıç + mavi nokta) hem navigasyon ekranı aynı akışı paylaşır.
+- Adres araması Nominatim kullanım kurallarına uyar: 450 ms debounce + `User-Agent` başlığı; sonuçlar `countrycodes=tr` ile sınırlıdır.

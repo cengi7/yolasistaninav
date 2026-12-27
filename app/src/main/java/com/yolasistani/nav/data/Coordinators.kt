@@ -2,6 +2,7 @@ package com.yolasistani.nav.data
 
 import com.yolasistani.nav.data.remote.ValhallaRoutingRepository
 import com.yolasistani.nav.data.routing.DemoRoutingRepository
+import com.yolasistani.nav.domain.model.LatLng
 import com.yolasistani.nav.domain.model.MapHazard
 import com.yolasistani.nav.domain.model.Place
 import com.yolasistani.nav.domain.model.RouteResult
@@ -58,16 +59,17 @@ class HazardCoordinator(
     }
 }
 
-/** Adres aramasını seçili moda göre Nominatim veya demo yer listesinden yapar. */
+/**
+ * Adres araması: her zaman gerçek OpenStreetMap (Nominatim) sonuçları döner.
+ * Kullanıcının konumu ([near]) varsa sonuçlar o çevreye öncelik verir. Koda gömülü demo yer listesi
+ * (Taksim, Eminönü vb.) aramada artık kullanılmaz; internet yoksa boş liste döner.
+ */
 class GeocodingCoordinator(
-    private val demo: GeocodingRepository,
+    @Suppress("unused") private val demo: GeocodingRepository,
     private val nominatim: GeocodingRepository
 ) {
-    suspend fun search(query: String, mode: RoutingMode): List<Place> = when (mode) {
-        RoutingMode.DEMO -> demo.search(query)
-        RoutingMode.ONLINE -> {
-            val live = runCatching { nominatim.search(query) }.getOrNull().orEmpty()
-            if (live.isNotEmpty() || query.isBlank()) demo.search(query) else live
-        }
+    suspend fun search(query: String, near: LatLng?): List<Place> {
+        if (query.isBlank()) return emptyList()
+        return runCatching { nominatim.search(query, near) }.getOrDefault(emptyList())
     }
 }

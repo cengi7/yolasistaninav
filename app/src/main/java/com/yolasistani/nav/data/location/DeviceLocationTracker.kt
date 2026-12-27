@@ -7,7 +7,15 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.yolasistani.nav.domain.model.LatLng
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,9 +32,12 @@ data class DeviceLocation(
 )
 
 /**
- * Google Play Services gerektirmeyen, yalnızca Android [LocationManager] üzerinden
- * çalışan konum izleyici. GPS ve ağ sağlayıcılarından gelen güncellemeleri
- * [location] akışına yazar. Konum izni verilmemişse veya konum kapalıysa [start] false döner.
+ * Telefonun gerçek konumunu sağlar.
+ *
+ * Birincil yol: Google Play Services **Fused Location Provider** (GPS + Wi-Fi + baz istasyonu birleşimi;
+ * bina içinde ve soğuk başlangıçta çok daha hızlı/hassas sabitleme yapar, "Yaklaşık" izinle de çalışır).
+ * Play Services yoksa veya başlatılamazsa yedek olarak Android [LocationManager] (GPS + ağ sağlayıcıları)
+ * kullanılır. İki kaynak da aynı [location] akışına yazar.
  */
 class DeviceLocationTracker(context: Context) {
 
@@ -40,18 +51,94 @@ class DeviceLocationTracker(context: Context) {
     val isTracking: StateFlow<Boolean> = _isTracking.asStateFlow()
 
     private var listener: LocationListener? = null
+    private var fusedClient: FusedLocationProviderClient? = null
+    private var fusedCallback: LocationCallback? = null
 
-    /** İzin varsa ve en az bir konum sağlayıcısı açıksa dinlemeyi başlatır. */
-    @SuppressLint("MissingPermission")
+    /** İzin varsa ve en az bir konum kaynağı başlatılabildiyse true döner. */
     fun start(): Boolean {
         if (!hasLocationPermission()) return false
-        val lm = manager ?: return false
-        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .filter { provider -> runCatching { lm.isProviderEnabled(provider) }.getOrDefault(false) }
-        if (providers.isEmpty()) return false
-        if (_isTracking.value && listener != null) return true
+        val fusedStarted = startFused()
+        val classicStarted = startClassic()
+        val started = fusedStarted || classicStarted
+        _isTracking.value = started
+        return started
+    }
 
-        // İlk sonucu beklemeden son bilinen konumu kullan (10 dakikadan eski değilse).
+    fun stop() {
+        stopFused()
+        stopClassic()
+        _isTracking.value = false
+    }
+
+    // ------------------------------------------------------------------
+    // Fused Location Provider (Play Services)
+    // ------------------------------------------------------------------
+
+    @SuppressLint("MissingPermission")
+    private fun startFused(): Boolean {
+        if (fusedCallback != null) return true
+        return try {
+            val client = LocationServices.getFusedLocationProviderClient(appContext)
+            fusedClient = client
+
+            // 1) Son bilinen konum varsa anında göster
+            client.lastLocation.addOnSuccessListener { location -> location?.let { publish(it) } }
+
+            // 2) Beklemeden taze sabitleme iste (Wi-Fi/baz istasyonu ile saniyeler içinde dönebilir)
+            val cts = CancellationTokenSource()
+            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
+                .addOnSuccessListener { location -> location?.let { publish(it) } }
+
+            // 3) Sürekli yüksek doğruluklu güncellemeler
+            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L)
+                .setMinUpdateIntervalMillis(1_000L)
+                .setMinUpdateDistanceMeters(1f)
+                .setMaxUpdateDelayMillis(2_000L)
+                .setWaitForAccurateLocation(false)
+                .build()
+            val callback = object : LocationCallback() {
+                override fun onLocationResult(result: LocationResult) {
+                    val locations = result.locations
+                    if (locations.isEmpty()) {
+                        result.lastLocation?.let { publish(it) }
+                    } else {
+                        locations.forEach { publish(it) }
+                    }
+                }
+            }
+            fusedCallback = callback
+            client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+            true
+        } catch (t: Throwable) {
+            // Play Services yok (ör. Huawei) veya sınıf bulunamadı: yedek yol devralır
+            fusedCallback = null
+            fusedClient = null
+            false
+        }
+    }
+
+    private fun stopFused() {
+        val callback = fusedCallback ?: return
+        runCatching { fusedClient?.removeLocationUpdates(callback) }
+        fusedCallback = null
+    }
+
+    // ------------------------------------------------------------------
+    // Android LocationManager (yedek / GPS sağlayıcı)
+    // ------------------------------------------------------------------
+
+    @SuppressLint("MissingPermission")
+    private fun startClassic(): Boolean {
+        val lm = manager ?: return false
+        if (listener != null) return true
+        val providers = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER
+        ).filter { provider -> runCatching { lm.isProviderEnabled(provider) }.getOrDefault(false) }
+        if (providers.isEmpty()) return false
+
+        // Son bilinen konumla anında başlangıç değeri (10 dakikadan eski değilse).
         val now = System.currentTimeMillis()
         val lastKnown = providers
             .mapNotNull { provider -> runCatching { lm.getLastKnownLocation(provider) }.getOrNull() }
@@ -61,7 +148,6 @@ class DeviceLocationTracker(context: Context) {
             publish(lastKnown)
         }
 
-        stop()
         val newListener = LocationListener { location -> publish(location) }
         listener = newListener
         var registered = false
@@ -71,24 +157,27 @@ class DeviceLocationTracker(context: Context) {
                 registered = true
             }
         }
-        _isTracking.value = registered
+        if (!registered) listener = null
         return registered
     }
 
-    fun stop() {
+    private fun stopClassic() {
         val active = listener ?: return
         runCatching { manager?.removeUpdates(active) }
         listener = null
-        _isTracking.value = false
     }
+
+    // ------------------------------------------------------------------
+    // Ortak yayın
+    // ------------------------------------------------------------------
 
     private fun publish(location: Location) {
         val accuracy = if (location.hasAccuracy()) location.accuracy else null
         val current = _location.value
+        val candidate = LatLng(location.latitude, location.longitude)
         // Elimizde daha iyi bir konum varken gelen çok kaba ağ konumunu (aynı bölgede) yoksay.
         if (current != null && accuracy != null) {
             val currentAccuracy = current.accuracyMeters ?: Float.MAX_VALUE
-            val candidate = LatLng(location.latitude, location.longitude)
             if (accuracy > 500f && accuracy > currentAccuracy * 2f &&
                 current.position.distanceMetersTo(candidate) < accuracy
             ) {
@@ -96,7 +185,7 @@ class DeviceLocationTracker(context: Context) {
             }
         }
         _location.value = DeviceLocation(
-            position = LatLng(location.latitude, location.longitude),
+            position = candidate,
             accuracyMeters = accuracy,
             bearingDegrees = if (location.hasBearing()) location.bearing else null,
             speedMps = if (location.hasSpeed()) location.speed else null,

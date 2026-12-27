@@ -146,7 +146,7 @@ fun NavigationScreen(
                     id = "active_route",
                     points = state.polyline,
                     color = if (state.routeSafe) RouteSafeBlue.toArgb() else RouteUnsafeRed.toArgb(),
-                    widthDp = 14f
+                    widthDp = 8f
                 )
             )
         } else {

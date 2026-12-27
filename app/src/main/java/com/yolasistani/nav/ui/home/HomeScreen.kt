@@ -1,6 +1,7 @@
 package com.yolasistani.nav.ui.home
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -120,7 +121,7 @@ fun HomeScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = result[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        viewModel.onLocationPermission(fine || coarse)
+        viewModel.onLocationPermission(granted = fine || coarse, precise = fine)
     }
     val requestLocationPermission: () -> Unit = {
         permissionLauncher.launch(
@@ -134,10 +135,19 @@ fun HomeScreen(
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (fine || coarse) {
-            viewModel.onLocationPermission(true)
+            viewModel.onLocationPermission(granted = true, precise = fine)
         } else {
             requestLocationPermission()
         }
+    }
+    val openLocationSettings: () -> Unit = {
+        runCatching {
+            context.startActivity(
+                Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+        Unit
     }
 
     val renderState = buildMapRenderState(state, darkTheme)
@@ -232,7 +242,11 @@ fun HomeScreen(
                     )
                 }
 
-                if (state.showSearchResults && state.searchResults.isNotEmpty()) {
+                // Arama önerileri: kutu boşken "son aramalar" (en fazla 5), yazarken gerçek adres sonuçları
+                val searchDropdownVisible = state.showSearchResults && (
+                    state.searchQuery.isNotBlank() || state.recentPlaces.isNotEmpty()
+                    )
+                if (searchDropdownVisible) {
                     Spacer(Modifier.height(6.dp))
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -240,34 +254,55 @@ fun HomeScreen(
                         shadowElevation = 6.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        LazyColumn(modifier = Modifier.heightIn(max = 290.dp)) {
-                            items(state.searchResults, key = { it.id }) { place: Place ->
-                                ListItem(
-                                    headlineContent = {
-                                        Text(place.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column {
+                            Text(
+                                text = if (state.searchQuery.isBlank()) "Son aramalar" else "Adres sonuçları",
+                                modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (state.searchResults.isEmpty()) {
+                                Text(
+                                    text = if (state.isSearching) {
+                                        "Aranıyor…"
+                                    } else {
+                                        "Sonuç bulunamadı. Sokak/yer adını kontrol edin; adres araması için internet bağlantısı gerekir."
                                     },
-                                    supportingContent = {
-                                        Text(
-                                            place.subtitle,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    leadingContent = {
-                                        Icon(
-                                            Icons.Filled.Place,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    },
-                                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                    modifier = Modifier.clickable {
-                                        viewModel.selectDestination(place)
-                                        focusManager.clearFocus()
-                                        keyboard?.hide()
-                                    }
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 14.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                            } else {
+                                LazyColumn(modifier = Modifier.heightIn(max = 290.dp)) {
+                                    items(state.searchResults, key = { it.id }) { place: Place ->
+                                        ListItem(
+                                            headlineContent = {
+                                                Text(place.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            },
+                                            supportingContent = {
+                                                Text(
+                                                    place.subtitle,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            leadingContent = {
+                                                Icon(
+                                                    Icons.Filled.Place,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            },
+                                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                            modifier = Modifier.clickable {
+                                                viewModel.selectDestination(place)
+                                                focusManager.clearFocus()
+                                                keyboard?.hide()
+                                            }
+                                        )
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                                    }
+                                }
                             }
                         }
                     }
@@ -322,15 +357,17 @@ fun HomeScreen(
                         InfoPill(
                             text = when {
                                 gpsFix -> "GPS ±${state.userAccuracyMeters?.roundToInt() ?: 0} m"
-                                state.locationPermissionGranted -> "GPS aranıyor…"
-                                else -> "Konum izni yok"
+                                state.locationError != null -> "Konum kapalı"
+                                !state.locationPermissionGranted || !state.preciseLocationGranted -> "Hassas konum izni"
+                                else -> "GPS aranıyor…"
                             },
                             container = if (gpsFix) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                             content = if (gpsFix) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                             onClick = {
                                 when {
                                     gpsFix -> viewModel.focusOnUser()
-                                    !state.locationPermissionGranted -> requestLocationPermission()
+                                    !state.locationPermissionGranted || !state.preciseLocationGranted -> requestLocationPermission()
+                                    state.locationError != null -> openLocationSettings()
                                     else -> Unit
                                 }
                             }
@@ -376,7 +413,8 @@ fun HomeScreen(
                         onClick = {
                             when {
                                 state.userLocation != null -> viewModel.focusOnUser()
-                                !state.locationPermissionGranted -> requestLocationPermission()
+                                !state.locationPermissionGranted || !state.preciseLocationGranted -> requestLocationPermission()
+                                state.locationError != null -> openLocationSettings()
                                 else -> viewModel.focusOnUser()
                             }
                         }
@@ -455,7 +493,7 @@ private fun buildMapRenderState(state: HomeUiState, darkTheme: Boolean): MapRend
                     id = option.id,
                     points = option.polyline,
                     color = color.toArgb(),
-                    widthDp = 8f,
+                    widthDp = 5f,
                     dashed = true
                 )
             )
@@ -466,7 +504,7 @@ private fun buildMapRenderState(state: HomeUiState, darkTheme: Boolean): MapRend
                 id = selected.id,
                 points = selected.polyline,
                 color = if (selected.isSafeForVehicle) RouteSafeBlue.toArgb() else RouteUnsafeRed.toArgb(),
-                widthDp = 14f
+                widthDp = 8f
             )
         )
     }

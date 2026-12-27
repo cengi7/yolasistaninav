@@ -3,9 +3,6 @@ package com.yolasistani.nav.ui.navigation
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationListener
-import android.location.LocationManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -90,7 +87,7 @@ class NavigationViewModel(application: Application) : AndroidViewModel(applicati
     private var polylineGeomLength: Double = 0.0
 
     private var simulationJob: Job? = null
-    private var locationListener: LocationListener? = null
+    private var gpsJob: Job? = null
     private var gpsActive: Boolean = false
     private var screenStarted: Boolean = false
 
@@ -210,36 +207,39 @@ class NavigationViewModel(application: Application) : AndroidViewModel(applicati
     // ------------------------------------------------------------------
 
     fun startRealLocation(): Boolean {
-        val app = getApplication<Application>()
         if (route == null) return false
         if (!hasLocationPermission()) return false
-        val manager = app.getSystemService(LocationManager::class.java) ?: return false
-        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .filter { provider -> runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false) }
-        if (providers.isEmpty()) return false
+        // Ana ekranla aynı paylaşılan izleyici: Play Services Fused Location + yedek LocationManager
+        val tracker = ServiceLocator.locationTracker
+        if (!runCatching { tracker.start() }.getOrDefault(false)) return false
+        startGpsCollector(tracker)
+        gpsActive = true
+        _uiState.update { it.copy(isUsingGps = true) }
+        return true
+    }
 
-        stopGps()
-        val listener = LocationListener { location -> onLocationUpdate(location) }
-        locationListener = listener
-        var registered = false
-        providers.forEach { provider ->
-            runCatching {
-                manager.requestLocationUpdates(provider, 1000L, 2f, listener)
-                registered = true
+    private fun startGpsCollector(tracker: com.yolasistani.nav.data.location.DeviceLocationTracker) {
+        if (gpsJob?.isActive == true) return
+        gpsJob = viewModelScope.launch {
+            tracker.location.collect { fix ->
+                if (fix != null) {
+                    onLocationUpdate(
+                        lat = fix.position.lat,
+                        lng = fix.position.lng,
+                        speedMps = fix.speedMps,
+                        bearingDegrees = fix.bearingDegrees
+                    )
+                }
             }
         }
-        gpsActive = registered
-        _uiState.update { it.copy(isUsingGps = registered) }
-        return registered
     }
 
     private fun stopGps() {
-        if (!gpsActive && locationListener == null) return
-        val manager = getApplication<Application>().getSystemService(LocationManager::class.java)
-        locationListener?.let { listener -> runCatching { manager?.removeUpdates(listener) } }
-        locationListener = null
+        gpsJob?.cancel()
+        gpsJob = null
+        // Paylaşılan izleyici durdurulmaz: ana ekran da aynı konum akışını kullanıyor
         gpsActive = false
-        _uiState.update { it.copy(isUsingGps = false) }
+        if (_uiState.value.isUsingGps) _uiState.update { it.copy(isUsingGps = false) }
     }
 
     private fun hasLocationPermission(): Boolean {
@@ -251,20 +251,20 @@ class NavigationViewModel(application: Application) : AndroidViewModel(applicati
         return fine || coarse
     }
 
-    private fun onLocationUpdate(location: Location) {
+    private fun onLocationUpdate(lat: Double, lng: Double, speedMps: Float?, bearingDegrees: Float?) {
         val current = _uiState.value
         if (current.isSimulating || route == null || current.isFinished) return
 
-        val (along, lateral) = projectOntoPolyline(current.polyline, LatLng(location.latitude, location.longitude))
-        val speedKmh = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt().coerceIn(0, 160) else current.speedKmh
-        val heading = if (location.hasBearing()) normalizeHeading(location.bearing.toDouble()) else null
+        val (along, lateral) = projectOntoPolyline(current.polyline, LatLng(lat, lng))
+        val speedKmh = if (speedMps != null) (speedMps * 3.6f).roundToInt().coerceIn(0, 160) else current.speedKmh
+        val heading = if (bearingDegrees != null) normalizeHeading(bearingDegrees.toDouble()) else null
         val nextDistance = (along / polylineGeomLength.coerceAtLeast(1.0) * totalDistance).coerceIn(0.0, totalDistance)
 
         val newState = derive(
             base = current,
             distanceAlong = nextDistance,
             speedKmh = speedKmh,
-            pose = LatLng(location.latitude, location.longitude),
+            pose = LatLng(lat, lng),
             headingOverride = heading
         )
         val offRoute = lateral > 60.0

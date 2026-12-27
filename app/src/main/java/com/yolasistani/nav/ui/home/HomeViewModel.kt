@@ -51,10 +51,16 @@ data class HomeUiState(
     val userLocation: LatLng? = null,
     val userAccuracyMeters: Float? = null,
     val locationPermissionGranted: Boolean = false,
+    /** Android 12+ "Hassas konum" izni verildi mi? (Yaklaşık izinle GPS çok kaba olur.) */
+    val preciseLocationGranted: Boolean = true,
+    /** Konum servisi hiç başlatılamadıysa açıklama (konum kapalı / izin yok). */
+    val locationError: String? = null,
     /** Kullanıcının "konumuma git" isteği / ilk GPS sabitlemesi: harita odağı bu anahtarla tetiklenir. */
     val userLocationFocusKey: Int = 0,
     /** Kullanıcı başlangıcı elle değiştirdiyse (rota takası / demo rotası) GPS başlangıcı ezmesin. */
-    val originPinnedByUser: Boolean = false
+    val originPinnedByUser: Boolean = false,
+    /** Son seçilen hedefler (arama kutusu boşken ilk 5 olarak gösterilir). */
+    val recentPlaces: List<Place> = emptyList()
 ) {
     val profile: VehicleProfile
         get() = profiles[selectedVehicle] ?: VehicleProfile.defaultFor(selectedVehicle)
@@ -89,6 +95,11 @@ class HomeViewModel : ViewModel() {
 
     /** GPS başlangıcı bu mesafeden fazla değişince rota yeniden hesaplanır. */
     private val gpsRerouteThresholdMeters = 250.0
+
+    companion object {
+        /** Arama kutusu boşken gösterilen son arama sayısı. */
+        const val RECENT_PLACE_DISPLAY_LIMIT = 5
+    }
 
     init {
         viewModelScope.launch {
@@ -127,6 +138,19 @@ class HomeViewModel : ViewModel() {
         viewModelScope.launch {
             settings.observeThemeMode().drop(1).collect { mode ->
                 _uiState.update { it.copy(themeMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            settings.observeRecentPlaces().collect { recents ->
+                _uiState.update { current ->
+                    val next = current.copy(recentPlaces = recents)
+                    // Arama kutusu boşken ve öneri listesi açıkken son aramalar anında güncellensin
+                    if (next.searchQuery.isBlank() && next.showSearchResults) {
+                        next.copy(searchResults = recents)
+                    } else {
+                        next
+                    }
+                }
             }
         }
     }
@@ -181,31 +205,37 @@ class HomeViewModel : ViewModel() {
         _uiState.update { it.copy(searchQuery = query, showSearchResults = true) }
         searchJob?.cancel()
         if (query.isBlank()) {
-            _uiState.update { it.copy(searchResults = emptyList(), isSearching = false) }
+            // Boş kutu: son aranan hedefler (en fazla 5)
+            _uiState.update {
+                it.copy(searchResults = it.recentPlaces.take(RECENT_PLACE_DISPLAY_LIMIT), isSearching = false)
+            }
             return
         }
         searchJob = viewModelScope.launch {
             _uiState.update { it.copy(isSearching = true) }
-            delay(300)
+            delay(450)
+            // Yazılan metin için yalnızca gerçek harita sonuçları (Nominatim); kullanıcının konumuna yakın olanlar önce
             val results = runCatching {
-                geocodingCoordinator.search(query, _uiState.value.routingMode)
+                geocodingCoordinator.search(query, _uiState.value.userLocation)
             }.getOrDefault(emptyList())
-            _uiState.update { it.copy(searchResults = results, isSearching = false) }
+            _uiState.update { current ->
+                // Bu arada sorgu değiştiyse eski sonucu yazma
+                if (current.searchQuery == query) current.copy(searchResults = results, isSearching = false) else current
+            }
         }
     }
 
-    /** Arama çubuğuna dokunulduğunda öneri listesini getirir. */
+    /** Arama çubuğuna dokunulduğunda öneri listesini getirir: kutu boşsa son aranan 5 hedef. */
     fun onSearchFocused() {
-        _uiState.update { it.copy(showSearchResults = true) }
-        if (_uiState.value.searchQuery.isBlank()) {
-            viewModelScope.launch {
-                val results = runCatching {
-                    geocodingCoordinator.search("", _uiState.value.routingMode)
-                }.getOrDefault(emptyList())
-                _uiState.update { current ->
-                    if (current.showSearchResults) current.copy(searchResults = results) else current
+        _uiState.update {
+            it.copy(
+                showSearchResults = true,
+                searchResults = if (it.searchQuery.isBlank()) {
+                    it.recentPlaces.take(RECENT_PLACE_DISPLAY_LIMIT)
+                } else {
+                    it.searchResults
                 }
-            }
+            )
         }
     }
 
@@ -230,6 +260,10 @@ class HomeViewModel : ViewModel() {
                 statusMessage = null
             )
         }
+        // Aranan/seçilen hedefler "son aramalar" listesine eklenir (haritaya uzun basma seçimleri hariç)
+        if (!place.id.startsWith("map_")) {
+            viewModelScope.launch { runCatching { settings.addRecentPlace(place) } }
+        }
         calculateRoutes()
     }
 
@@ -250,13 +284,22 @@ class HomeViewModel : ViewModel() {
     // ------------------------------------------------------------------
 
     /** Konum izni sonucu Composable'dan bildirilir; izin verildiyse takip başlar. */
-    fun onLocationPermission(granted: Boolean) {
-        if (_uiState.value.locationPermissionGranted == granted && locationJob?.isActive == true) return
-        _uiState.update { it.copy(locationPermissionGranted = granted) }
-        if (granted) {
-            startUserLocationTracking()
-        } else if (_uiState.value.userLocation == null) {
-            _uiState.update { it.copy(statusMessage = "Konum izni verilmedi. Gerçek konumunuz için izin verin veya Demo rotasını kullanın.") }
+    fun onLocationPermission(granted: Boolean, precise: Boolean = granted) {
+        val state = _uiState.value
+        if (state.locationPermissionGranted == granted && state.preciseLocationGranted == precise && locationJob?.isActive == true) return
+        _uiState.update { it.copy(locationPermissionGranted = granted, preciseLocationGranted = precise) }
+        when {
+            granted && !precise -> {
+                // Android 12+: kullanıcı "Yaklaşık" konumu seçtiyse konum gelir ama kilometrelerce sapabilir
+                startUserLocationTracking()
+                _uiState.update {
+                    it.copy(statusMessage = "Konum izni \"Yaklaşık\" seçili. Doğru başlangıç için izin penceresinde \"Hassas konum\"u seçin.")
+                }
+            }
+            granted -> startUserLocationTracking()
+            state.userLocation == null -> _uiState.update {
+                it.copy(statusMessage = "Konum izni verilmedi. Gerçek konumunuz için izin verin veya Demo rotasını kullanın.")
+            }
         }
     }
 
@@ -270,9 +313,15 @@ class HomeViewModel : ViewModel() {
         val tracker = ServiceLocator.locationTracker
         val started = runCatching { tracker.start() }.getOrDefault(false)
         if (!started) {
-            _uiState.update { it.copy(statusMessage = "Konum servisi kapalı görünüyor. Telefon ayarlarından Konum (GPS)'i açın.") }
+            _uiState.update {
+                it.copy(
+                    locationError = "Konum servisi kapalı görünüyor.",
+                    statusMessage = "Konum servisi kapalı görünüyor. Telefon ayarlarından Konum (GPS)'i açın."
+                )
+            }
             return
         }
+        _uiState.update { it.copy(locationError = null) }
         if (locationJob?.isActive != true) {
             locationJob = viewModelScope.launch {
                 tracker.location.collect { fix -> if (fix != null) applyUserLocation(fix) }
@@ -304,6 +353,7 @@ class HomeViewModel : ViewModel() {
             current.copy(
                 userLocation = fix.position,
                 userAccuracyMeters = fix.accuracyMeters,
+                locationError = null,
                 origin = if (adoptsAsOrigin) newOrigin else current.origin,
                 userLocationFocusKey = if (firstFix) current.userLocationFocusKey + 1 else current.userLocationFocusKey
             )
