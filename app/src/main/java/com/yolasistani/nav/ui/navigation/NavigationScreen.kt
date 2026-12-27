@@ -76,6 +76,7 @@ import com.yolasistani.nav.ui.theme.NavWarningBg
 import com.yolasistani.nav.ui.theme.NavWarningText
 import com.yolasistani.nav.ui.theme.RouteSafeBlue
 import com.yolasistani.nav.ui.theme.RouteUnsafeRed
+import com.yolasistani.nav.ui.theme.trafficColor
 
 @Composable
 fun NavigationScreen(
@@ -134,19 +135,34 @@ fun NavigationScreen(
         exitNavigation()
     }
 
-    val renderState = MapRenderState(
-        routes = if (state.hasRoute) {
-            listOf(
-                MapRouteLine(
-                    id = "active_route",
-                    points = state.polyline,
-                    color = if (state.routeSafe) RouteSafeBlue.toArgb() else RouteUnsafeRed.toArgb(),
-                    widthDp = 8f
-                )
+    val routeLines = if (state.hasRoute) {
+        val lines = mutableListOf(
+            MapRouteLine(
+                id = "active_route",
+                points = state.polyline,
+                color = if (state.routeSafe) RouteSafeBlue.toArgb() else RouteUnsafeRed.toArgb(),
+                widthDp = 8f
             )
-        } else {
-            emptyList()
-        },
+        )
+        // Trafik verisi varsa rota akıcı=yeşil, hafif=sarı, yoğun=turuncu, ağır=kırmızı parçalarla boyanır
+        if (state.routeSafe) {
+            state.trafficSpans.forEachIndexed { index, span ->
+                lines.add(
+                    MapRouteLine(
+                        id = "active_traffic_$index",
+                        points = span.points,
+                        color = trafficColor(span.level).toArgb(),
+                        widthDp = 8f
+                    )
+                )
+            }
+        }
+        lines
+    } else {
+        emptyList()
+    }
+    val renderState = MapRenderState(
+        routes = routeLines,
         vehicle = if (state.hasRoute) VehicleMarkerState(state.position, state.heading) else null,
         followVehicle = state.hasRoute && state.followVehicle,
         nightMode = darkTheme

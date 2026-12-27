@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -69,6 +70,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -97,6 +99,11 @@ import com.yolasistani.nav.ui.components.OsmMapView
 import com.yolasistani.nav.ui.theme.RouteAltGray
 import com.yolasistani.nav.ui.theme.RouteSafeBlue
 import com.yolasistani.nav.ui.theme.RouteUnsafeRed
+import com.yolasistani.nav.ui.theme.TrafficGreen
+import com.yolasistani.nav.ui.theme.TrafficOrange
+import com.yolasistani.nav.ui.theme.TrafficRed
+import com.yolasistani.nav.ui.theme.TrafficYellow
+import com.yolasistani.nav.ui.theme.trafficColor
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -507,6 +514,20 @@ private fun buildMapRenderState(state: HomeUiState, darkTheme: Boolean): MapRend
                 widthDp = 8f
             )
         )
+        // Gerçek trafik verisi varsa (TomTom): rota akıcı=yeşil, hafif=sarı, yoğun=turuncu, ağır=kırmızı
+        // parçalarla boyanır; veri olmayan kısımlar mavi kalır.
+        if (selected.isSafeForVehicle) {
+            selected.trafficSpans.forEachIndexed { index, span ->
+                lines.add(
+                    MapRouteLine(
+                        id = "${selected.id}_traffic_$index",
+                        points = span.points,
+                        color = trafficColor(span.level).toArgb(),
+                        widthDp = 8f
+                    )
+                )
+            }
+        }
     }
 
     val fitPoints = selected?.polyline ?: result?.options?.firstOrNull()?.polyline ?: emptyList()
@@ -752,6 +773,33 @@ private fun RoutePreviewPanel(
                 )
             }
 
+            // Trafik akış renkleri: yalnızca gerçek trafik verisi (TomTom) geldiyse gösterilir
+            if (route.trafficSpans.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TrafficLegendItem(TrafficGreen, "Akıcı")
+                    TrafficLegendItem(TrafficYellow, "Hafif")
+                    TrafficLegendItem(TrafficOrange, "Yoğun")
+                    TrafficLegendItem(TrafficRed, "Ağır")
+                    Text(
+                        text = "Trafik: TomTom",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (state.isLoadingTraffic) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Trafik bilgisi alınıyor…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             // Alternatif rotaları karşılaştırma kartları
             if (result.options.size > 1) {
                 Spacer(Modifier.height(10.dp))
@@ -911,5 +959,23 @@ private fun RouteOptionCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+@Composable
+private fun TrafficLegendItem(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(width = 14.dp, height = 5.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(color)
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

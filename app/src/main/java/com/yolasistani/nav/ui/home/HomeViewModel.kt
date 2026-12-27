@@ -13,6 +13,7 @@ import com.yolasistani.nav.domain.model.RouteResult
 import com.yolasistani.nav.domain.model.RouteSource
 import com.yolasistani.nav.domain.model.RoutingMode
 import com.yolasistani.nav.domain.model.ThemeMode
+import com.yolasistani.nav.domain.model.TrafficSpan
 import com.yolasistani.nav.domain.model.VehicleProfile
 import com.yolasistani.nav.domain.model.VehicleType
 import com.yolasistani.nav.domain.repository.RouteRequest
@@ -61,7 +62,9 @@ data class HomeUiState(
     /** Kullanıcı başlangıcı elle değiştirdiyse (rota takası / demo rotası) GPS başlangıcı ezmesin. */
     val originPinnedByUser: Boolean = false,
     /** Son seçilen hedefler (arama kutusu boşken ilk 5 olarak gösterilir). */
-    val recentPlaces: List<Place> = emptyList()
+    val recentPlaces: List<Place> = emptyList(),
+    /** Seçili rotanın trafik verisi alınıyor mu? (TomTom anahtarı yoksa hiç true olmaz.) */
+    val isLoadingTraffic: Boolean = false
 ) {
     val profile: VehicleProfile
         get() = profiles[selectedVehicle] ?: VehicleProfile.defaultFor(selectedVehicle)
@@ -91,6 +94,8 @@ class HomeViewModel : ViewModel() {
     private var calculationGeneration = 0
     private var locationJob: Job? = null
     private var locationHintJob: Job? = null
+    private var trafficJob: Job? = null
+    private val trafficCache = mutableMapOf<String, List<TrafficSpan>>()
 
     /** Başlangıç ve hedefin bu mesafeden yakın olması "aynı nokta" sayılır. */
     private val samePointThresholdMeters = 40.0
@@ -169,6 +174,8 @@ class HomeViewModel : ViewModel() {
 
     private fun resetForNewSearch() {
         calculationGeneration++
+        trafficJob?.cancel()
+        trafficCache.clear()
         _uiState.update { current ->
             current.copy(
                 destination = null,
@@ -179,6 +186,7 @@ class HomeViewModel : ViewModel() {
                 routeResult = null,
                 selectedRouteId = null,
                 isCalculatingRoutes = false,
+                isLoadingTraffic = false,
                 statusMessage = null,
                 originPinnedByUser = false,
                 origin = if (current.userLocation != null) {
@@ -489,6 +497,7 @@ class HomeViewModel : ViewModel() {
 
     fun selectRoute(routeId: String) {
         _uiState.update { it.copy(selectedRouteId = routeId) }
+        requestTrafficForSelectedRoute()
     }
 
     fun refreshHazards() {
@@ -507,6 +516,8 @@ class HomeViewModel : ViewModel() {
 
         calculationGeneration++
         val generation = calculationGeneration
+        trafficJob?.cancel()
+        _uiState.update { it.copy(isLoadingTraffic = false) }
 
         // Başlangıç ve hedef aynı yerdeyse 0 metrelik "varış" rotası üretmek yerine kullanıcıyı uyar.
         if (state.origin.position.distanceMetersTo(destination.position) < samePointThresholdMeters) {
@@ -559,6 +570,53 @@ class HomeViewModel : ViewModel() {
                         ?: if (result.options.isEmpty()) "Bu araç profili için güvenli rota bulunamadı." else null
                 )
             }
+            if (result.options.isNotEmpty()) {
+                trafficCache.clear()
+                requestTrafficForSelectedRoute()
+            }
+        }
+    }
+
+    /**
+     * Seçili rotanın trafik akış renklerini getirir (TomTom). Anahtar yoksa hiçbir istek yapılmaz
+     * ve rota mavi kalır; veri yalnızca seçili rota için istenir, sonuç rotaya eklenir.
+     */
+    private fun requestTrafficForSelectedRoute() {
+        val repository = ServiceLocator.trafficRepository
+        if (!repository.isConfigured) return
+        val state = _uiState.value
+        val route = state.selectedRoute ?: return
+        val key = trafficKey(route)
+        val cached = trafficCache[key]
+        if (cached != null) {
+            applyTrafficSpans(route.id, cached)
+            return
+        }
+        trafficJob?.cancel()
+        val generation = calculationGeneration
+        trafficJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingTraffic = true) }
+            val spans = runCatching { repository.getTraffic(route.polyline) }.getOrDefault(emptyList())
+            if (generation != calculationGeneration) return@launch
+            trafficCache[key] = spans
+            _uiState.update { it.copy(isLoadingTraffic = false) }
+            applyTrafficSpans(route.id, spans)
+        }
+    }
+
+    private fun trafficKey(route: RouteOption): String {
+        val first = route.polyline.firstOrNull()
+        val last = route.polyline.lastOrNull()
+        return "${route.id}|${route.polyline.size}|$first|$last"
+    }
+
+    private fun applyTrafficSpans(routeId: String, spans: List<TrafficSpan>) {
+        _uiState.update { current ->
+            val result = current.routeResult ?: return@update current
+            val updatedOptions = result.options.map { option ->
+                if (option.id == routeId) option.copy(trafficSpans = spans) else option
+            }
+            current.copy(routeResult = result.copy(options = updatedOptions))
         }
     }
 

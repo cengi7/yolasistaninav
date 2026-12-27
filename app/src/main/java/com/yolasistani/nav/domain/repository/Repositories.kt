@@ -6,6 +6,7 @@ import com.yolasistani.nav.domain.model.MapHazard
 import com.yolasistani.nav.domain.model.Place
 import com.yolasistani.nav.domain.model.RouteResult
 import com.yolasistani.nav.domain.model.RoutingMode
+import com.yolasistani.nav.domain.model.TrafficSpan
 import com.yolasistani.nav.domain.model.ThemeMode
 import com.yolasistani.nav.domain.model.VehicleProfile
 import com.yolasistani.nav.domain.model.VehicleType
@@ -39,6 +40,16 @@ interface HazardRepository {
 /** Adres / yer arama deposu (Nominatim veya demo yer listesi). [near] verilirse sonuçlar bu noktaya yakın olanlara öncelik verir. */
 interface GeocodingRepository {
     suspend fun search(query: String, near: LatLng? = null): List<Place>
+}
+
+/**
+ * Trafik akış verisi sağlayıcısı: rota poligonunu gerçek anlık hız / serbest akış hızı oranına göre
+ * renkli parçalara böler. Veri kaynağı yapılandırılmadıysa [isConfigured] false olur ve sahte renk üretilmez.
+ */
+interface TrafficRepository {
+    val isConfigured: Boolean
+    val sourceName: String
+    suspend fun getTraffic(polyline: List<LatLng>): List<TrafficSpan>
 }
 
 /** Araç profilleri ve uygulama tercihlerinin kalıcı deposu (DataStore). */

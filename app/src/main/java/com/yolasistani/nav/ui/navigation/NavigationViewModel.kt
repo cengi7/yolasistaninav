@@ -12,6 +12,7 @@ import com.yolasistani.nav.domain.model.LatLng
 import com.yolasistani.nav.domain.model.ManeuverType
 import com.yolasistani.nav.domain.model.RouteOption
 import com.yolasistani.nav.domain.model.RouteStep
+import com.yolasistani.nav.domain.model.TrafficSpan
 import com.yolasistani.nav.domain.model.normalizeHeading
 import com.yolasistani.nav.domain.model.pointAlongPolyline
 import com.yolasistani.nav.domain.model.polylineLengthMeters
@@ -62,7 +63,9 @@ data class NavigationUiState(
     val isFinished: Boolean = false,
     val voiceEnabled: Boolean = true,
     val followVehicle: Boolean = true,
-    val isUsingGps: Boolean = false
+    val isUsingGps: Boolean = false,
+    /** Rota için gerçek trafik renk parçaları (yoksa boş → rota mavi çizilir). */
+    val trafficSpans: List<TrafficSpan> = emptyList()
 ) {
     val progress: Float
         get() = if (totalDistanceMeters > 0.0) {
@@ -363,7 +366,8 @@ class NavigationViewModel(application: Application) : AndroidViewModel(applicati
             totalDistanceMeters = totalDistance,
             totalDurationSeconds = loadedRoute.durationSeconds,
             speedLimitKmh = loadedRoute.steps.firstOrNull()?.speedLimitKmh ?: 50,
-            voiceEnabled = _uiState.value.voiceEnabled
+            voiceEnabled = _uiState.value.voiceEnabled,
+            trafficSpans = loadedRoute.trafficSpans
         )
         return derive(base, 0.0, 0)
     }

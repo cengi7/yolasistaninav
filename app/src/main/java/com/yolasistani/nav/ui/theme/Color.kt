@@ -9,6 +9,19 @@ val RouteSafeBlue = Color(0xFF1A73E8)
 val RouteAltGray = Color(0xFF7A8CA3)
 val RouteUnsafeRed = Color(0xFFB3261E)
 
+// Trafik renkleri (rota çizgisi): akıcı → hafif → yoğun → ağır
+val TrafficGreen = Color(0xFF1E9E57)
+val TrafficYellow = Color(0xFFF2C200)
+val TrafficOrange = Color(0xFFF57C00)
+val TrafficRed = Color(0xFFD93025)
+
+fun trafficColor(level: com.yolasistani.nav.domain.model.TrafficLevel): Color = when (level) {
+    com.yolasistani.nav.domain.model.TrafficLevel.FREE_FLOW -> TrafficGreen
+    com.yolasistani.nav.domain.model.TrafficLevel.LIGHT -> TrafficYellow
+    com.yolasistani.nav.domain.model.TrafficLevel.HEAVY -> TrafficOrange
+    com.yolasistani.nav.domain.model.TrafficLevel.SEVERE -> TrafficRed
+}
+
 // Uyarı renkleri
 val HazardRed = Color(0xFFD93025)
 val HazardAmber = Color(0xFFF9AB00)

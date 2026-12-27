@@ -267,6 +267,20 @@ data class AvoidedHazard(
 
 enum class RouteSource { DEMO, VALHALLA }
 
+/** Trafik akış durumu: yeşil (akıcı) → sarı (hafif) → turuncu (yoğun) → kırmızı (ağır). */
+enum class TrafficLevel(val label: String) {
+    FREE_FLOW("Akıcı"),
+    LIGHT("Hafif"),
+    HEAVY("Yoğun"),
+    SEVERE("Ağır")
+}
+
+/** Rota poligonunun trafik seviyesine göre renklendirilen bir parçası. */
+data class TrafficSpan(
+    val points: List<LatLng>,
+    val level: TrafficLevel
+)
+
 data class RouteOption(
     val id: String,
     val title: String,
@@ -280,7 +294,9 @@ data class RouteOption(
     val violations: List<RouteViolation> = emptyList(),
     val summary: String = "",
     val isRecommended: Boolean = false,
-    val source: RouteSource = RouteSource.DEMO
+    val source: RouteSource = RouteSource.DEMO,
+    /** Trafik verisi varsa (ör. TomTom) rota parçaları; yoksa boş (rota mavi çizilir). */
+    val trafficSpans: List<TrafficSpan> = emptyList()
 )
 
 data class RouteResult(

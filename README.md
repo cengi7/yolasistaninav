@@ -9,6 +9,7 @@ Kamyon, minibüs, motosiklet ve otomobil için **araç tipine özel akıllı rot
 - **Harita:** OSMDroid (OpenStreetMap tabanlı, API anahtarı gerekmez) + gece sürüş filtresi
 - **Konum:** Başlangıç noktası telefonun **gerçek GPS konumudur** (haritada mavi nokta). Konum kaynağı: Google Play Services **Fused Location Provider** (GPS + Wi-Fi + baz istasyonu; bina içinde/soğuk başlangıçta hızlı sabitler) ve yedeğinde Android `LocationManager`. Android 12+'da izin "Hassas konum" seçilmelidir; "Yaklaşık" seçilirse uygulama uyarı gösterir. Konum kapalıysa rozet "Konum kapalı" der, dokununca konum ayarları açılır.
 - **Rota motoru:** Varsayılan `Canlı (Valhalla + OSM)` — gerçek sokak ağında birincil rota + 2 alternatif rota, süre/mesafe/ETA. Tek dokunuşla `Demo (Çevrimdışı)` İstanbul ağına geçilebilir; canlı mod erişilemezse otomatik demo motora düşülür (konum İstanbul merkez dışındaysa uydurma rota üretilmez, uyarı gösterilir).
+- **Trafik renkleri (isteğe bağlı, TomTom):** `ApiConfig.kt` içindeki `TOMTOM_API_KEY` doldurulursa rota çizgisi **gerçek anlık trafik akışına** göre boyanır: **yeşil** (akıcı, anlık hız ≥ serbest akış hızının %80'i), **sarı** (hafif, %60-80), **turuncu** (yoğun, %40-60), **kırmızı** (ağır/ kapalı, <%40). Anahtar boşsa hiçbir istek yapılmaz, rota mavi kalır — uygulama asla uydurma trafik rengi göstermez. Anahtar developer.tomtom.com'dan ücretsiz alınır (ücretsiz katman ~2.500 istek/gün); rota başına en fazla 24 örnek (~600 m'de bir) istenir, sonuç oturum boyunca önbelleklenir; panelde renk lejantı "Trafik: TomTom" notuyla görünür. Renkler hem rota önizlemede hem aktif navigasyonda uygulanır.
 - **Arama:** Gerçek OpenStreetMap (Nominatim) sonuçları; kullanıcı konumunun çevresi `viewbox` ile önceliklendirilir (örn. İstanbul'dayken "1121. Sokak" yazınca önce İstanbul'daki 1121. Sokaklar listelenir). Koda gömülü demo yer listesi (Taksim, Eminönü…) aramada kullanılmaz. Arama kutusu boşken dokununca son 5 aranan hedefi "Son aramalar" olarak gösterir (DataStore'da saklanır).
 
 ---
@@ -65,7 +66,8 @@ YolAsistaniNav/
         │   │   │   ├── demo/DemoNetworkData.kt      # İstanbul demo ağı: 21 düğüm, 28 kenar, 14 kısıtlama noktası, 21 yer
         │   │   │   ├── routing/DemoRoutingRepository.kt   # Dijkstra + kısıtlama eleme + adım/kaçınılan engel üretimi
         │   │   │   ├── remote/ApiConfig.kt, HttpClient.kt, ValhallaRoutingRepository.kt
-        │   │   │   ├── location/DeviceLocationTracker.kt   # gerçek GPS konumu (LocationManager)
+        │   │   │   ├── location/DeviceLocationTracker.kt   # gerçek GPS konumu (Fused Location + LocationManager)
+        │   │   │   ├── traffic/TomTomTrafficRepository.kt   # rota trafik rengi (TomTom Traffic Flow)
         │   │   │   ├── hazards/OverpassHazardRepository.kt
         │   │   │   ├── geocoding/GeocodingRepositories.kt
         │   │   │   ├── profile/DataStoreSettingsRepository.kt
@@ -98,7 +100,7 @@ YolAsistaniNav/
 2. **Açılış:** İlk açılışta **konum izni** istenir → "Uygulama kullanımdayken izin ver" ve **"Hassas konum"** seç (Yaklaşık seçilirse rozet "Hassas konum izni" olur, dokunup hassasa çevir). Üstte **GPS ±X m** rozeti çıkınca başlangıç telefonun bulunduğu yerdir (`Mevcut Konumum`) ve haritada mavi nokta görünür. Varsayılan hedef Büyük İstanbul Otogarı'dır; panelde bu rotanın süresi, mesafesi ve alternatif rota kartları otomatik gelir.
 3. **Hedef seç:** Arama çubuğuna sokak/yer adı yaz (örn. "1121. Sokak" — bulunduğun ilçeye yakın sonuçlar üstte; örn. "Kızılay Ankara") veya haritada bir noktaya **uzun bas**. Rota birincil + alternatif kartlarla anında güncellenir. Arama çubuğu boşken dokununca son 5 aranan hedef listelenir.
 4. **Başla / Bitir:** **Başla** gerçek GPS ile turn-by-turn navigasyonu başlatır (ekranı kapatmasan iyi olur; ön plan bildirimi açılır). Navigasyon ekranında sağ üstteki ✕ kapatır; hedefe varınca çıkan **Navigasyonu Bitir** düğmesi de aynı işi yapar. Her iki durumda ana ekrana dönülür, önceki rota temizlenir ve yeni hedef arayabilirsin.
-5. **Kendi API anahtarın / sunucun & derleme:** `app/src/main/java/com/yolasistani/nav/data/remote/ApiConfig.kt` dosyasını düzenle — `VALHALLA_BASE_URL` (varsayılan herkese açık FOSSGIS sunucusu `https://valhalla1.openstreetmap.de`), `VALHALLA_API_KEY` (boşsa gönderilmez), `OVERPASS_URL`, `NOMINATIM_BASE_URL`. Komut satırından derleme (Android Studio'nun kendi JDK'sı yeterli):
+5. **Kendi API anahtarın / sunucun & derleme:** `app/src/main/java/com/yolasistani/nav/data/remote/ApiConfig.kt` dosyasını düzenle — `VALHALLA_BASE_URL` (varsayılan herkese açık FOSSGIS sunucusu `https://valhalla1.openstreetmap.de`), `VALHALLA_API_KEY` (boşsa gönderilmez), `OVERPASS_URL`, `NOMINATIM_BASE_URL`, `TOMTOM_API_KEY` (trafik renkleri için; boşsa kapalı). Komut satırından derleme (Android Studio'nun kendi JDK'sı yeterli):
    ```bash
    set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr
    set ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk

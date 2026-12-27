@@ -12,12 +12,14 @@ import com.yolasistani.nav.data.location.DeviceLocationTracker
 import com.yolasistani.nav.data.profile.DataStoreSettingsRepository
 import com.yolasistani.nav.data.remote.ValhallaRoutingRepository
 import com.yolasistani.nav.data.routing.DemoRoutingRepository
+import com.yolasistani.nav.data.traffic.TomTomTrafficRepository
 import com.yolasistani.nav.data.tts.TtsManager
 import com.yolasistani.nav.domain.engine.ConstraintAvoidanceEngine
 import com.yolasistani.nav.domain.model.RouteOption
 import com.yolasistani.nav.domain.model.VehicleProfile
 import com.yolasistani.nav.domain.repository.GeocodingRepository
 import com.yolasistani.nav.domain.repository.SettingsRepository
+import com.yolasistani.nav.domain.repository.TrafficRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -93,4 +95,7 @@ object ServiceLocator {
 
     /** Telefonun gerçek GPS/konum konumu (ana ekranda başlangıç noktası olur). */
     val locationTracker: DeviceLocationTracker by lazy { DeviceLocationTracker(requireContext()) }
+
+    /** Rota çizgisini gerçek trafik akışına göre renklendiren veri kaynağı (TomTom; anahtar yoksa pasif). */
+    val trafficRepository: TrafficRepository by lazy { TomTomTrafficRepository() }
 }

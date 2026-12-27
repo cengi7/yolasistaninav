@@ -23,6 +23,19 @@ object ApiConfig {
     /** OpenStreetMap kullanım kuralları gereği tanımlayıcı bir User-Agent zorunludur. */
     const val USER_AGENT: String = "YolAsistaniNav/1.0 (Android; https://github.com/cengi7/yolasistaninav)"
 
+    // ------------------------------------------------------------------
+    // Trafik akış verisi (isteğe bağlı): rota çizgisini akıcı/yoğun/ağır renklendirmek için
+    // ------------------------------------------------------------------
+
+    /**
+     * TomTom Traffic Flow API anahtarı. developer.tomtom.com üzerinden ücretsiz kayıt ile alınır
+     * (ücretsiz katman günde ~2.500 istek). Boşsa trafik renklendirmesi kapalıdır ve rota mavi kalır;
+     * uygulama asla uydurma trafik rengi göstermez.
+     */
+    const val TOMTOM_API_KEY: String = ""
+
+    const val TOMTOM_TRAFFIC_BASE_URL: String = "https://api.tomtom.com"
+
     /** Taşınabilir cihazlarda gereksiz veri indirmemek için Overpass sorgu alanı: İstanbul. */
     const val ISTANBUL_SOUTH: Double = 40.95
     const val ISTANBUL_WEST: Double = 28.68
