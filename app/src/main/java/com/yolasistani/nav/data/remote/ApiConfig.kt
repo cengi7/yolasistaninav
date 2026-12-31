@@ -10,8 +10,26 @@ import com.yolasistani.nav.BuildConfig
  */
 object ApiConfig {
 
-    /** Canlı rota servisi adresi (OpenStreetMap tabanlı açık kaynak servis; kendi sunucunuz için değiştirilebilir). */
+    /** Canlı rota servisi adresi (OpenStreetMap tabanlı açık kaynak Valhalla servisi; kendi sunucunuz için değiştirilebilir). */
     const val ROUTING_BASE_URL: String = "https://valhalla1.openstreetmap.de"
+
+    /**
+     * Valhalla rota sunucuları (öncelik sırasıyla). İlk sunucu hata verir / yanıt vermezse
+     * sıradaki denenir; hepsi başarısız olursa otomobil ve motosiklet için OSRM yedeğine düşülür.
+     */
+    val VALHALLA_BASE_URLS: List<String> = listOf(
+        "https://valhalla1.openstreetmap.de",
+        "https://valhalla2.openstreetmap.de"
+    )
+
+    /**
+     * OSRM yedek rota sunucuları (yalnızca otomobil / motosiklet; araç gabari-ağırlık kısıtlarını bilmez).
+     * Valhalla sunucularına ulaşılamadığında navigasyonun yolda kalmasını önler.
+     */
+    val OSRM_BASE_URLS: List<String> = listOf(
+        "https://routing.openstreetmap.de/routed-car",
+        "https://router.project-osrm.org"
+    )
 
     /** Rota sunucunuz API anahtarı istiyorsa buraya yazın (boşsa gönderilmez; X-API-Key başlığı eklenir). */
     const val ROUTING_API_KEY: String = ""
@@ -52,8 +70,8 @@ object ApiConfig {
     /** Ağ istekleri için zaman aşımı (ms). */
     const val HTTP_TIMEOUT_MS: Int = 20_000
 
-    /** Rota istekleri için zaman aşımı (ms): başarısız olursa kullanıcı çok beklemeden demo motora düşülür. */
-    const val ROUTE_TIMEOUT_MS: Int = 9_000
+    /** Rota istekleri için zaman aşımı (ms): başarısız olursa kullanıcı çok beklemeden sıradaki sunucu denenir. */
+    const val ROUTE_TIMEOUT_MS: Int = 8_000
 
     /** Adres arama istekleri için zaman aşımı (ms): kullanıcı arama kutusunda uzun süre beklemesin. */
     const val SEARCH_TIMEOUT_MS: Int = 8_000

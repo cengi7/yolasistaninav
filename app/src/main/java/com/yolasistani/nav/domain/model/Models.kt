@@ -418,3 +418,22 @@ enum class ThemeMode(val label: String) {
     DAY("Gündüz"),
     NIGHT("Gece")
 }
+
+/**
+ * Harita görünümü seçenekleri.
+ * [AUTO] uygulama temasına göre seçer: gündüz [STANDARD], gece [NIGHT].
+ */
+enum class MapStyle(val label: String, val description: String) {
+    AUTO("Otomatik", "Gündüz Standart, gece Koyu harita"),
+    STANDARD("Standart", "Klasik OpenStreetMap görünümü"),
+    NIGHT("Gece (Koyu)", "Koyu zemin, okunaklı sokak yazıları — gece sürüşü için"),
+    LIGHT("Açık (Sade)", "Sade, az renkli açık harita"),
+    SATELLITE("Uydu", "Gerçek uydu görüntüsü"),
+    TERRAIN("Arazi / Topo", "Topografik, yükselti gölgeli harita")
+}
+
+/** Tema tercihi ve gündüz/gece kararından haritada kullanılacak kesin stili seçer. */
+fun resolveMapStyle(style: MapStyle, darkTheme: Boolean): MapStyle = when (style) {
+    MapStyle.AUTO -> if (darkTheme) MapStyle.NIGHT else MapStyle.STANDARD
+    else -> style
+}

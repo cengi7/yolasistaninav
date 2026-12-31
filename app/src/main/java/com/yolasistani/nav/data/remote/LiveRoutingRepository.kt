@@ -1,5 +1,6 @@
 package com.yolasistani.nav.data.remote
 
+import android.util.Log
 import com.yolasistani.nav.domain.model.LatLng
 import com.yolasistani.nav.domain.model.ManeuverType
 import com.yolasistani.nav.domain.model.RouteOption
@@ -19,65 +20,99 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
  * Açık kaynak, OpenStreetMap tabanlı canlı rota servisi istemcisi.
  *
- * Araç ölçüleri (gabari, ağırlık, dingil yükü, uzunluk, genişlik, tehlikeli madde)
- * Servisin "truck" maliyet seçenekleri olarak gönderilir; servis, OSM üzerindeki
- * maxheight / maxweight / maxwidth / maxlength etiketlerine göre güvenli rotayı hesaplar.
- * Sunucu erişilemezse veya hata dönerse boş sonuç + açıklayıcı mesaj döndürülür
- * (çağıran katman demo motora geri döner).
+ * Birincil servis Valhalla'dır (araç ölçüleri — gabari, ağırlık, dingil yükü, uzunluk, genişlik,
+ * tehlikeli madde — "truck" maliyet seçenekleri olarak gönderilir; servis OSM'deki maxheight /
+ * maxweight / maxwidth / maxlength etiketlerine göre güvenli rotayı hesaplar).
+ *
+ * Dayanıklılık: birden fazla Valhalla sunucusu sırayla denenir; hepsi başarısız olursa yolda
+ * kalınmaması için otomobil ve motosiklet profillerinde OSRM yedek sunucuları devreye girer.
+ * Tüm sunucular başarısız olursa kullanıcıya teknik hata ayrıntısı yerine anlaşılır bir Türkçe mesaj döner.
  */
 class LiveRoutingRepository : RoutingRepository {
 
-    /** Sunucudan 2xx dışı yanıt geldiğinde fırlatılır. */
+    /** Sunucudan 2xx dışı yanıt geldiğinde fırlatılır (teknik ayrıntı yalnızca günlüğe yazılır). */
     private class RouteHttpException(val detail: String) : Exception(detail)
 
     /** Varsayılan olarak hedeflenen toplam rota seçeneği sayısı (birincil + 2 alternatif). */
     private val targetOptionCount = 3
 
     override suspend fun calculateRoutes(request: RouteRequest): RouteResult = withContext(Dispatchers.IO) {
-        try {
-            val primaryRoot = postRoute(buildRequestBody(request))
-            val parsed = parseResponse(primaryRoot.toString(), request)
-            if (parsed.options.isEmpty()) return@withContext parsed
+        val failures = mutableListOf<String>()
 
-            val options = parsed.options.toMutableList()
-            if (options.size < targetOptionCount) {
-                options.addAll(generateAlternatives(request, options))
+        // 1) Valhalla sunucuları: araç ölçülerine göre güvenli rota
+        for (baseUrl in ApiConfig.VALHALLA_BASE_URLS) {
+            try {
+                val result = calculateViaValhalla(baseUrl, request)
+                if (result.options.isNotEmpty()) return@withContext result
+                failures.add("$baseUrl: rota döndürmedi")
+            } catch (e: Exception) {
+                Log.w(TAG, "Valhalla $baseUrl başarısız: ${e.message}")
+                failures.add("$baseUrl: ${e.message ?: "hata"}")
             }
-            RouteResult(
-                options = options,
-                recommendedId = options.first().id,
-                notice = parsed.notice,
-                source = RouteSource.LIVE
-            )
-        } catch (e: RouteHttpException) {
-            RouteResult(
-                options = emptyList(),
-                recommendedId = null,
-                notice = "Rota servisi hata döndürdü: ${e.detail}",
-                source = RouteSource.LIVE
-            )
-        } catch (e: Exception) {
-            RouteResult(
-                options = emptyList(),
-                recommendedId = null,
-                notice = "Canlı rota servisine ulaşılamadı: ${e.message ?: "bilinmeyen hata"}",
-                source = RouteSource.LIVE
-            )
         }
+
+        // 2) OSRM yedeği: yalnızca otomobil / motosiklet (bu profillerde gabari/ağırlık kısıtı yoktur).
+        // Kamyon ve minibüs için ölçü kısıtları kritik olduğundan yedek servis kullanılmaz.
+        if (request.profile.type == VehicleType.CAR || request.profile.type == VehicleType.MOTORCYCLE) {
+            for (baseUrl in ApiConfig.OSRM_BASE_URLS) {
+                try {
+                    val result = calculateViaOsrm(baseUrl, request)
+                    if (result.options.isNotEmpty()) {
+                        return@withContext result.copy(
+                            notice = "Rota yedek servisten alındı. Yol durumunu sürüş sırasında kontrol edin."
+                        )
+                    }
+                    failures.add("$baseUrl: rota döndürmedi")
+                } catch (e: Exception) {
+                    Log.w(TAG, "OSRM $baseUrl başarısız: ${e.message}")
+                    failures.add("$baseUrl: ${e.message ?: "hata"}")
+                }
+            }
+        }
+
+        Log.w(TAG, "Tüm rota sunucuları başarısız: ${failures.joinToString(" | ")}")
+        RouteResult(
+            options = emptyList(),
+            recommendedId = null,
+            notice = "Rota servisine şu anda ulaşılamıyor. İnternet bağlantınızı kontrol edip birkaç saniye sonra " +
+                "\"Tekrar Dene\"ye basın.",
+            source = RouteSource.LIVE
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Valhalla
+    // ------------------------------------------------------------------
+
+    private suspend fun calculateViaValhalla(baseUrl: String, request: RouteRequest): RouteResult {
+        val primaryRoot = postValhallaRoute(baseUrl, buildRequestBody(request))
+        val parsed = parseResponse(primaryRoot.toString(), request)
+        if (parsed.options.isEmpty()) return parsed
+
+        val options = parsed.options.toMutableList()
+        if (options.size < targetOptionCount) {
+            options.addAll(generateAlternatives(baseUrl, request, options))
+        }
+        return RouteResult(
+            options = options,
+            recommendedId = options.first().id,
+            notice = parsed.notice,
+            source = RouteSource.LIVE
+        )
     }
 
     /**
-     * Herkese açık sunucu çoğu zaman `alternates` alanını kendiliğinden doldurmaz.
+     * Valhalla çoğu zaman `alternates` alanını kendiliğinden doldurmaz.
      * Bu yüzden birincil rotanın orta noktalarını `exclude_locations` ile hariç tutarak
-     * farklı güzergâhlar isteriz; birbirinden ve birincilden yeterince farklı olanları alternatif olarak ekleriz.
+     * farklı güzergâhlar isteriz; birincil rota ile büyük ölçüde örtüşen (kopya) adayları eleriz.
      */
     private suspend fun generateAlternatives(
+        baseUrl: String,
         request: RouteRequest,
         existing: List<RouteOption>
     ): List<RouteOption> {
@@ -99,7 +134,7 @@ class LiveRoutingRepository : RoutingRepository {
                             }
                         )
                     }
-                    runCatching { postRoute(body) }.getOrNull()
+                    runCatching { postValhallaRoute(baseUrl, body) }.getOrNull()
                 }
             }.map { it.await() }
         }
@@ -122,14 +157,14 @@ class LiveRoutingRepository : RoutingRepository {
         return result
     }
 
-    private fun postRoute(body: JSONObject): JSONObject {
+    private fun postValhallaRoute(baseUrl: String, body: JSONObject): JSONObject {
         val headers = if (ApiConfig.ROUTING_API_KEY.isNotBlank()) {
             mapOf("X-API-Key" to ApiConfig.ROUTING_API_KEY)
         } else {
             emptyMap()
         }
         val response = HttpClient.postJson(
-            url = "${ApiConfig.ROUTING_BASE_URL.trimEnd('/')}/route",
+            url = "${baseUrl.trimEnd('/')}/route",
             jsonBody = body.toString(),
             headers = headers,
             timeoutMs = ApiConfig.ROUTE_TIMEOUT_MS
@@ -169,33 +204,39 @@ class LiveRoutingRepository : RoutingRepository {
         return existing.none { other -> isSameRoute(candidate, other) }
     }
 
+    /**
+     * İki rota "aynı" sayılır: adayın poligon noktalarının en az %85'i diğer rotanın 80 m
+     * yakınından geçiyorsa. Böylece yalnızca birkaç sokak farkla aynı güzergâhı tekrar
+     * alternatif gibi göstermeyiz; gerçekten farklı (farklı ana arterden giden) rotalar kalır.
+     */
     private fun isSameRoute(a: RouteOption, b: RouteOption): Boolean {
-        val durationDiff = abs(a.durationSeconds - b.durationSeconds) / b.durationSeconds.coerceAtLeast(1.0)
-        val distanceDiff = abs(a.distanceMeters - b.distanceMeters) / b.distanceMeters.coerceAtLeast(1.0)
-        if (durationDiff >= 0.05 || distanceDiff >= 0.05) return false
-        return maxDeviationMeters(a.polyline, b.polyline) <= 150.0
+        if (a.polyline.size < 2 || b.polyline.size < 2) return false
+        return routeOverlapFraction(a.polyline, b.polyline) >= 0.85
     }
 
-    /** [a] poligonundan örneklenen noktaların [b] poligonuna en büyük dik/gerçek mesafesi (metre). */
-    private fun maxDeviationMeters(a: List<LatLng>, b: List<LatLng>): Double {
-        if (a.isEmpty() || b.isEmpty()) return Double.MAX_VALUE
-        val aStep = (a.size / 24).coerceAtLeast(1)
-        val bStep = (b.size / 240).coerceAtLeast(1)
+    /** [a] poligonunun [b] poligonuna 80 m yakınından geçen örnek noktalarının oranı (0..1). */
+    internal fun routeOverlapFraction(a: List<LatLng>, b: List<LatLng>): Double {
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        val aStep = (a.size / 40).coerceAtLeast(1)
+        val bStep = (b.size / 300).coerceAtLeast(1)
         val bSamples = b.filterIndexed { index, _ -> index % bStep == 0 }
-        var maxDeviation = 0.0
+        if (bSamples.isEmpty()) return 0.0
+        var checked = 0
+        var matched = 0
         var i = 0
         while (i < a.size) {
             val p = a[i]
+            checked++
             var minDistance = Double.MAX_VALUE
             for (q in bSamples) {
                 val d = p.distanceMetersTo(q)
                 if (d < minDistance) minDistance = d
                 if (minDistance < 1.0) break
             }
-            if (minDistance > maxDeviation) maxDeviation = minDistance
+            if (minDistance <= 80.0) matched++
             i += aStep
         }
-        return maxDeviation
+        return if (checked == 0) 0.0 else matched.toDouble() / checked
     }
 
     private fun buildRequestBody(request: RouteRequest): JSONObject {
@@ -208,9 +249,19 @@ class LiveRoutingRepository : RoutingRepository {
 
         val costingOptions = JSONObject()
         when (profile.type) {
-            VehicleType.CAR, VehicleType.MOTORCYCLE -> {
-                costingOptions.put("use_highways", if (profile.preferHighways) 0.9 else 0.5)
+            VehicleType.CAR -> {
+                // Ana arter/otoyol ağırlığı yüksek, ara sokak ("living street") ağırlığı düşük:
+                // Google/Yandex tarzı, alışılmış ana güzergâhlara yakın rotalar üretir.
+                costingOptions.put("use_highways", if (profile.preferHighways) 0.9 else 0.8)
                 costingOptions.put("use_tolls", if (profile.avoidTolls) 0.0 else 0.5)
+                costingOptions.put("use_living_streets", 0.1)
+                costingOptions.put("shortest", false)
+            }
+            VehicleType.MOTORCYCLE -> {
+                costingOptions.put("use_highways", if (profile.preferHighways) 0.9 else 0.6)
+                costingOptions.put("use_tolls", if (profile.avoidTolls) 0.0 else 0.5)
+                costingOptions.put("use_living_streets", 0.2)
+                costingOptions.put("shortest", false)
             }
             VehicleType.MINIBUS, VehicleType.TRUCK -> {
                 costingOptions.put("height", profile.heightMeters)
@@ -219,8 +270,10 @@ class LiveRoutingRepository : RoutingRepository {
                 costingOptions.put("weight", profile.totalWeightTons)
                 costingOptions.put("axle_load", profile.axleWeightTons)
                 costingOptions.put("hazmat", profile.hazmat)
-                costingOptions.put("use_highways", if (profile.preferHighways) 0.9 else 0.5)
+                costingOptions.put("use_highways", if (profile.preferHighways) 0.9 else 0.7)
                 costingOptions.put("use_tolls", if (profile.avoidTolls) 0.0 else 0.5)
+                costingOptions.put("use_living_streets", 0.0)
+                costingOptions.put("shortest", false)
             }
         }
 
@@ -433,6 +486,10 @@ class LiveRoutingRepository : RoutingRepository {
     private fun estimateSpeedLimit(m: JSONObject, lengthMeters: Double, timeSeconds: Double): Int {
         val posted = m.optInt("speed", 0)
         if (posted in 10..140) return posted
+        return estimateSpeedLimitFrom(lengthMeters, timeSeconds)
+    }
+
+    private fun estimateSpeedLimitFrom(lengthMeters: Double, timeSeconds: Double): Int {
         if (lengthMeters > 0.0 && timeSeconds > 0.0) {
             val kmh = (lengthMeters / timeSeconds) * 3.6
             return (kmh / 5.0).roundToInt().coerceIn(15, 120) * 5
@@ -461,6 +518,217 @@ class LiveRoutingRepository : RoutingRepository {
         25 -> ManeuverType.MERGE
         26, 27 -> ManeuverType.ROUNDABOUT
         else -> ManeuverType.STRAIGHT
+    }
+
+    // ------------------------------------------------------------------
+    // OSRM yedeği (otomobil / motosiklet)
+    // ------------------------------------------------------------------
+
+    private fun calculateViaOsrm(baseUrl: String, request: RouteRequest): RouteResult {
+        val coords = String.format(
+            Locale.US,
+            "%.6f,%.6f;%.6f,%.6f",
+            request.origin.lng, request.origin.lat,
+            request.destination.lng, request.destination.lat
+        )
+        val url = "${baseUrl.trimEnd('/')}/route/v1/driving/$coords" +
+            "?overview=full&geometries=polyline6&steps=true&alternatives=true"
+        val response = HttpClient.get(url = url, timeoutMs = ApiConfig.ROUTE_TIMEOUT_MS)
+        if (response.code !in 200..299) throw RouteHttpException("HTTP ${response.code}")
+        val root = JSONObject(response.body)
+        if (root.optString("code") != "Ok") {
+            throw RouteHttpException(root.optString("code").ifBlank { "OSRM hatası" })
+        }
+        val routes = root.optJSONArray("routes")
+            ?: return RouteResult(emptyList(), null, null, RouteSource.LIVE)
+        val options = mutableListOf<RouteOption>()
+        for (i in 0 until routes.length()) {
+            val route = routes.optJSONObject(i) ?: continue
+            val id = if (i == 0) "live_primary" else "live_alt_${i - 1}"
+            val option = runCatching {
+                parseOsrmRoute(route, request, id = id, index = i, isPrimary = i == 0)
+            }.getOrNull() ?: continue
+            if (option.polyline.size < 2 || option.distanceMeters <= 0.0) continue
+            if (!isDistinctRoute(option, options)) continue
+            options.add(option)
+            if (options.size >= targetOptionCount) break
+        }
+        if (options.isEmpty()) {
+            return RouteResult(emptyList(), null, null, RouteSource.LIVE)
+        }
+        return RouteResult(
+            options = options,
+            recommendedId = options.first().id,
+            notice = null,
+            source = RouteSource.LIVE
+        )
+    }
+
+    private fun parseOsrmRoute(
+        route: JSONObject,
+        request: RouteRequest,
+        id: String,
+        index: Int,
+        isPrimary: Boolean
+    ): RouteOption {
+        val polyline = PolylineDecoder.decode(route.optString("geometry"), precision = 6)
+        val steps = mutableListOf<RouteStep>()
+        val legs = route.optJSONArray("legs") ?: JSONArray()
+        for (legIndex in 0 until legs.length()) {
+            val leg = legs.optJSONObject(legIndex) ?: continue
+            val legSteps = leg.optJSONArray("steps") ?: JSONArray()
+            for (sIndex in 0 until legSteps.length()) {
+                val s = legSteps.optJSONObject(sIndex) ?: continue
+                val maneuver = s.optJSONObject("maneuver") ?: JSONObject()
+                val type = maneuver.optString("type")
+                val modifier = maneuver.optString("modifier")
+                val name = s.optString("name").trim()
+                val distance = s.optDouble("distance", 0.0)
+                val duration = s.optDouble("duration", 0.0)
+                val startPoint = osrmPoint(maneuver.optJSONArray("location"))
+                    ?: polyline.firstOrNull() ?: request.origin
+                val nextManeuver = legSteps.optJSONObject(sIndex + 1)?.optJSONObject("maneuver")
+                val endPoint = osrmPoint(nextManeuver?.optJSONArray("location"))
+                    ?: polyline.lastOrNull() ?: request.destination
+
+                steps.add(
+                    RouteStep(
+                        index = steps.size,
+                        maneuver = mapOsrmManeuver(type, modifier),
+                        roadName = if (type.equals("arrive", ignoreCase = true)) {
+                            request.destinationName
+                        } else {
+                            name.ifBlank { request.originName }
+                        },
+                        instruction = osrmInstruction(type, modifier, name, request.destinationName),
+                        distanceMeters = distance,
+                        durationSeconds = duration,
+                        startPoint = startPoint,
+                        endPoint = endPoint,
+                        speedLimitKmh = estimateSpeedLimitFrom(distance, duration),
+                        warnings = emptyList()
+                    )
+                )
+            }
+        }
+        var totalDistance = route.optDouble("distance", 0.0)
+        var totalDuration = route.optDouble("duration", 0.0)
+        if (totalDistance <= 0.0) totalDistance = steps.sumOf { it.distanceMeters }
+        if (totalDuration <= 0.0) totalDuration = steps.sumOf { it.durationSeconds }
+        if (steps.isEmpty()) {
+            steps.add(
+                RouteStep(
+                    index = 0,
+                    maneuver = ManeuverType.DEPART,
+                    roadName = request.originName,
+                    instruction = "Yola çıkın: ${request.originName}",
+                    distanceMeters = totalDistance,
+                    durationSeconds = totalDuration,
+                    startPoint = polyline.firstOrNull() ?: request.origin,
+                    endPoint = polyline.lastOrNull() ?: request.destination,
+                    speedLimitKmh = 50,
+                    warnings = emptyList()
+                )
+            )
+        }
+        val title = if (isPrimary) "Aracınız İçin En Güvenli Rota" else "Alternatif Rota $index"
+        return RouteOption(
+            id = id,
+            title = title,
+            subtitle = "OpenStreetMap • yedek rota servisi",
+            polyline = polyline,
+            steps = steps,
+            distanceMeters = totalDistance,
+            durationSeconds = totalDuration,
+            isSafeForVehicle = true,
+            summary = "",
+            isRecommended = isPrimary,
+            source = RouteSource.LIVE
+        )
+    }
+
+    private fun osrmPoint(location: JSONArray?): LatLng? {
+        if (location == null || location.length() < 2) return null
+        // OSRM konum dizisi [boylam, enlem] sırasındadır
+        val lng = location.optDouble(0, Double.NaN)
+        val lat = location.optDouble(1, Double.NaN)
+        if (lat.isNaN() || lng.isNaN()) return null
+        return LatLng(lat, lng)
+    }
+
+    private fun mapOsrmManeuver(type: String, modifier: String): ManeuverType {
+        val m = modifier.lowercase(Locale.US)
+        return when (type.lowercase(Locale.US)) {
+            "depart" -> ManeuverType.DEPART
+            "arrive" -> ManeuverType.ARRIVE
+            "merge", "on ramp" -> ManeuverType.MERGE
+            "roundabout", "rotary", "roundabout turn", "exit roundabout", "exit rotary" -> ManeuverType.ROUNDABOUT
+            "fork" -> when (m) {
+                "left", "slight left" -> ManeuverType.SLIGHT_LEFT
+                "right", "slight right" -> ManeuverType.SLIGHT_RIGHT
+                "sharp left" -> ManeuverType.SHARP_LEFT
+                "sharp right" -> ManeuverType.SHARP_RIGHT
+                else -> ManeuverType.STRAIGHT
+            }
+            else -> when (m) {
+                "left" -> ManeuverType.TURN_LEFT
+                "right" -> ManeuverType.TURN_RIGHT
+                "sharp left" -> ManeuverType.SHARP_LEFT
+                "sharp right" -> ManeuverType.SHARP_RIGHT
+                "slight left" -> ManeuverType.SLIGHT_LEFT
+                "slight right" -> ManeuverType.SLIGHT_RIGHT
+                "uturn" -> ManeuverType.UTURN
+                else -> ManeuverType.STRAIGHT
+            }
+        }
+    }
+
+    private fun osrmInstruction(type: String, modifier: String, roadName: String, destinationName: String): String {
+        val m = modifier.lowercase(Locale.US)
+        val road = if (roadName.isBlank()) "" else " ($roadName)"
+        return when (type.lowercase(Locale.US)) {
+            "depart" -> if (roadName.isBlank()) "Yola çıkın" else "Yola çıkın: $roadName"
+            "arrive" -> if (destinationName.isBlank()) "Hedefe ulaştınız" else "$destinationName hedefine ulaştınız"
+            "roundabout", "rotary", "roundabout turn", "exit roundabout", "exit rotary" -> "Dönel kavşağa girip devam edin$road"
+            "merge" -> "Yola katılın$road"
+            "on ramp" -> "Otoyol bağlantısına girin$road"
+            "off ramp" -> "Otoyoldan çıkın$road"
+            "fork" -> when (m) {
+                "left", "slight left", "sharp left" -> "Sola ayrılın$road"
+                "right", "slight right", "sharp right" -> "Sağa ayrılın$road"
+                else -> "Yol ayrımından devam edin$road"
+            }
+            "end of road" -> when {
+                m.startsWith("left") -> "Yol sonunda sola dönün$road"
+                m.startsWith("right") -> "Yol sonunda sağa dönün$road"
+                else -> "Yol sonunda devam edin$road"
+            }
+            "new name", "continue", "use lane" -> when (m) {
+                "uturn" -> "U dönüşü yapın$road"
+                "left" -> "Sola dönün$road"
+                "right" -> "Sağa dönün$road"
+                "slight left" -> "Hafif sola dönün$road"
+                "slight right" -> "Hafif sağa dönün$road"
+                "sharp left" -> "Keskin sola dönün$road"
+                "sharp right" -> "Keskin sağa dönün$road"
+                else -> "Devam edin$road"
+            }
+            "turn" -> when (m) {
+                "left" -> "Sola dönün$road"
+                "right" -> "Sağa dönün$road"
+                "slight left" -> "Hafif sola dönün$road"
+                "slight right" -> "Hafif sağa dönün$road"
+                "sharp left" -> "Keskin sola dönün$road"
+                "sharp right" -> "Keskin sağa dönün$road"
+                "uturn" -> "U dönüşü yapın$road"
+                else -> "Düz devam edin$road"
+            }
+            else -> "Devam edin$road"
+        }
+    }
+
+    private companion object {
+        const val TAG = "LiveRouting"
     }
 }
 

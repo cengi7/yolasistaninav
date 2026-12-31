@@ -1,9 +1,9 @@
 package com.yolasistani.nav.ui.components
 
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -17,15 +17,20 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.yolasistani.nav.R
 import com.yolasistani.nav.domain.model.LatLng
 import com.yolasistani.nav.domain.model.MapHazard
+import com.yolasistani.nav.domain.model.MapStyle
 import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.tileprovider.tilesource.ITileSource
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import kotlin.math.abs
 
 /** Haritada çizilecek rota çizgisi. */
 data class MapRouteLine(
@@ -52,14 +57,116 @@ data class MapRenderState(
     val destinationLabel: String? = null,
     /** Telefondan gelen gerçek GPS konumu (mavi nokta). */
     val userLocation: LatLng? = null,
-    /** Değiştiğinde harita kamerası [userLocation] noktasına kaydırılır (rota sığdırma yoksa). */
-    val userFocusKey: Int = 0,
+    /** Değiştiğinde harita konumu (araç varsa araç, yoksa kullanıcı konumu) [recenterZoom] ile ortalar. */
+    val recenterKey: Int = 0,
+    val recenterZoom: Double = 16.0,
     val vehicle: VehicleMarkerState? = null,
     val fitKey: String? = null,
     val fitPoints: List<LatLng> = emptyList(),
     val followVehicle: Boolean = false,
-    val nightMode: Boolean = false
+    /** Harita stili. AUTO buraya çözümlenmiş olarak gelir (STANDART / NIGHT / LIGHT / SATELLITE / TERRAIN). */
+    val mapStyle: MapStyle = MapStyle.STANDARD
 )
+
+/**
+ * {z}/{x}/{y} (ve isteğe bağlı {s} alt alan adı) şablonlu karo adreslerini destekleyen osmdroid karo kaynağı.
+ * Varsayılan XYTileSource yalnızca "z/x/y" sırasını bilir; uydu görüntüleri gibi "z/y/x" isteyen
+ * servisler için şablon tabanlı bu sınıf kullanılır.
+ */
+private class TemplateTileSource(
+    name: String,
+    zoomMin: Int,
+    zoomMax: Int,
+    private val urlTemplate: String,
+    private val subdomains: List<String>,
+    copyright: String
+) : OnlineTileSourceBase(name, zoomMin, zoomMax, 256, "", arrayOf(urlTemplate), copyright) {
+
+    override fun getTileURLString(pMapTileIndex: Long): String {
+        val z = MapTileIndex.getZoom(pMapTileIndex)
+        val x = MapTileIndex.getX(pMapTileIndex)
+        val y = MapTileIndex.getY(pMapTileIndex)
+        var url = urlTemplate
+            .replace("{z}", z.toString())
+            .replace("{x}", x.toString())
+            .replace("{y}", y.toString())
+        if (subdomains.isNotEmpty()) {
+            url = url.replace("{s}", subdomains[(x + y) % subdomains.size])
+        }
+        return url
+    }
+}
+
+/** Harita stiline karşılık gelen karo kaynağı ve en yüksek yakınlaştırma seviyesi. */
+internal object MapTiles {
+    private const val OSM_CREDIT = "© OpenStreetMap katkıcıları"
+
+    /** Klasik OpenStreetMap görünümü. */
+    val standard: ITileSource by lazy { TileSourceFactory.MAPNIK }
+
+    /** Koyu zemin üzerinde okunaklı açık renk sokak yazıları (CARTO Dark Matter). Renk filtresi gerektirmez. */
+    val night: ITileSource by lazy {
+        TemplateTileSource(
+            name = "CartoDarkMatter",
+            zoomMin = 0,
+            zoomMax = 20,
+            urlTemplate = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+            subdomains = listOf("a", "b", "c", "d"),
+            copyright = "$OSM_CREDIT © CARTO"
+        )
+    }
+
+    /** Sade, az renkli açık harita (CARTO Positron). */
+    val light: ITileSource by lazy {
+        TemplateTileSource(
+            name = "CartoPositron",
+            zoomMin = 0,
+            zoomMax = 20,
+            urlTemplate = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+            subdomains = listOf("a", "b", "c", "d"),
+            copyright = "$OSM_CREDIT © CARTO"
+        )
+    }
+
+    /** Gerçek uydu görüntüsü (Esri World Imagery; karo sırası z/y/x). */
+    val satellite: ITileSource by lazy {
+        TemplateTileSource(
+            name = "EsriWorldImagery",
+            zoomMin = 0,
+            zoomMax = 19,
+            urlTemplate = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+            subdomains = emptyList(),
+            copyright = "Uydu görüntüsü © Esri, Maxar, Earthstar Geographics"
+        )
+    }
+
+    /** Topografik yükselti gölgeli harita (OpenTopoMap). */
+    val terrain: ITileSource by lazy {
+        TemplateTileSource(
+            name = "OpenTopoMap",
+            zoomMin = 0,
+            zoomMax = 17,
+            urlTemplate = "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+            subdomains = listOf("a", "b", "c"),
+            copyright = "$OSM_CREDIT, SRTM • © OpenTopoMap (CC-BY-SA)"
+        )
+    }
+
+    fun tileSourceFor(style: MapStyle): ITileSource = when (style) {
+        MapStyle.NIGHT -> night
+        MapStyle.LIGHT -> light
+        MapStyle.SATELLITE -> satellite
+        MapStyle.TERRAIN -> terrain
+        MapStyle.STANDARD, MapStyle.AUTO -> standard
+    }
+
+    fun maxZoomFor(style: MapStyle): Double = when (style) {
+        MapStyle.TERRAIN -> 17.0
+        MapStyle.SATELLITE -> 19.0
+        MapStyle.NIGHT, MapStyle.LIGHT -> 20.0
+        MapStyle.STANDARD, MapStyle.AUTO -> 19.0
+    }
+}
 
 /**
  * osmdroid MapView'ini saran ve overlays'i (rota, tehlike, başlangıç/hedef, araç)
@@ -70,7 +177,9 @@ class MapController {
     private var mapView: MapView? = null
     private var lastState: MapRenderState? = null
     private var longPressHandler: ((LatLng) -> Unit)? = null
+    private var mapMovedListener: (() -> Unit)? = null
     private var eventsOverlay: MapEventsOverlay? = null
+    private var appliedStyle: MapStyle? = null
 
     private val routeOverlays = mutableListOf<Polyline>()
     private val hazardOverlays = mutableListOf<Marker>()
@@ -81,24 +190,17 @@ class MapController {
     private var lastCameraTarget: LatLng? = null
     private var lastFollow: Boolean = false
 
-    private val nightFilter = ColorMatrixColorFilter(
-        ColorMatrix().apply {
-            setSaturation(0.15f)
-            postConcat(
-                ColorMatrix(
-                    floatArrayOf(
-                        -1f, 0f, 0f, 0f, 255f,
-                        0f, -1f, 0f, 0f, 255f,
-                        0f, 0f, -1f, 0f, 255f,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-            )
-        }
-    )
-
     fun setLongPressHandler(handler: ((LatLng) -> Unit)?) {
         longPressHandler = handler
+    }
+
+    /** Kullanıcı haritayı parmakla sürüklediğinde / iki parmakla yakınlaştırdığında tetiklenir. */
+    fun setMapMovedListener(listener: (() -> Unit)?) {
+        mapMovedListener = listener
+    }
+
+    internal fun notifyUserMoved() {
+        mapMovedListener?.invoke()
     }
 
     /** Haritanın yaşam döngüsünü Compose yaşam döngüsüne bağlar. */
@@ -124,16 +226,27 @@ class MapController {
         map.overlays.add(0, overlay)
     }
 
+    /** Harita stilini (karo kaynağını) uygular. Renk filtresi kullanılmaz; koyu görünüm gerçek koyu karolardan gelir. */
+    private fun applyStyle(map: MapView, style: MapStyle) {
+        if (appliedStyle == style) return
+        appliedStyle = style
+        map.setTileSource(MapTiles.tileSourceFor(style))
+        // Eski sürümlerden kalan koyu renk filtresi kalmasın
+        map.overlayManager.tilesOverlay.setColorFilter(null)
+        map.maxZoomLevel = MapTiles.maxZoomFor(style)
+        if (map.zoomLevelDouble > map.maxZoomLevel) {
+            map.controller.setZoom(map.maxZoomLevel)
+        }
+        map.invalidate()
+    }
+
     fun render(map: MapView, state: MapRenderState) {
         if (mapView !== map) attach(map)
+        // Stil kontrolü her render'da yapılır (uygulandıysa anında döner)
+        applyStyle(map, state.mapStyle)
         val previous = lastState
         if (state == previous) return
         lastState = state
-
-        // Gece sürüş modu: harita karolarına koyu renk filtresi uygula
-        if (state.nightMode != previous?.nightMode) {
-            map.overlayManager.tilesOverlay.setColorFilter(if (state.nightMode) nightFilter else null)
-        }
 
         // Rotalar
         if (state.routes != previous?.routes) {
@@ -255,7 +368,8 @@ class MapController {
             marker.rotation = vehicle.heading
         }
 
-        // Rota sığdırma
+        // Rota sığdırma: yalnızca rota/hedef/araç seçimi değiştiğinde (fitKey değişince) çalışır.
+        // GPS noktası hafifçe kaydığında fitKey değişmediği için kullanıcının yakınlaştırması bozulmaz.
         if (state.fitKey != null && state.fitKey != previous?.fitKey && state.fitPoints.size >= 2) {
             val lats = state.fitPoints.map { it.lat }
             val lngs = state.fitPoints.map { it.lng }
@@ -268,24 +382,30 @@ class MapController {
             map.post {
                 map.zoomToBoundingBox(BoundingBox(north, east, south, west), true, 140, 17.0, 700L)
             }
-        } else if (state.userFocusKey != previous?.userFocusKey && state.userLocation != null && state.fitKey == previous?.fitKey) {
-            // "Konumuma git" veya ilk GPS sabitlemesi: haritayı kullanıcının konumuna kaydır
+        }
+
+        // "Konumuma git" / "Beni takip et": aktif rota sığdırma olsa bile haritayı hedefe ortalar
+        val recenterTarget = vehicle?.position ?: state.userLocation
+        if (state.recenterKey != previous?.recenterKey && recenterTarget != null) {
             map.controller.animateTo(
-                GeoPoint(state.userLocation.lat, state.userLocation.lng),
-                16.0,
+                GeoPoint(recenterTarget.lat, recenterTarget.lng),
+                state.recenterZoom,
                 600L
             )
         }
 
-        // Navigasyonda aracı takip et
+        // Navigasyonda aracı takip et (kullanıcı haritayı sürüklediyse takip duraklar, düğmeyle geri açılır)
         if (state.followVehicle && vehicle != null) {
             if (!lastFollow) {
-                map.controller.setZoom(17.0)
-            }
-            val target = lastCameraTarget
-            if (target == null || target.distanceMetersTo(vehicle.position) > 1.5) {
                 lastCameraTarget = vehicle.position
+                map.controller.setZoom(17.0)
                 map.controller.animateTo(GeoPoint(vehicle.position.lat, vehicle.position.lng))
+            } else {
+                val target = lastCameraTarget
+                if (target == null || target.distanceMetersTo(vehicle.position) > 1.5) {
+                    lastCameraTarget = vehicle.position
+                    map.controller.animateTo(GeoPoint(vehicle.position.lat, vehicle.position.lng))
+                }
             }
         } else if (lastFollow) {
             lastCameraTarget = null
@@ -296,38 +416,78 @@ class MapController {
     }
 }
 
-/** Jetpack Compose içinde osmdroid haritasını gösteren bileşen. */
+/**
+ * Jetpack Compose içinde osmdroid haritasını gösteren bileşen.
+ * [onMapMoved] kullanıcı haritayı parmakla sürüklediğinde veya iki parmakla yakınlaştırdığında çağrılır
+ * (ekranda "konumuma dön / beni takip et" düğmesinin görünmesi için).
+ */
 @Composable
 fun OsmMapView(
     renderState: MapRenderState,
     modifier: Modifier = Modifier,
     mapController: MapController = remember { MapController() },
-    onLongPress: ((LatLng) -> Unit)? = null
+    onLongPress: ((LatLng) -> Unit)? = null,
+    onMapMoved: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     mapController.setLongPressHandler(onLongPress)
+    mapController.setMapMovedListener(onMapMoved)
 
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            MapView(ctx).apply {
+            val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
+            val map = object : MapView(ctx) {
+                private var downX = 0f
+                private var downY = 0f
+                private var moved = false
+
+                override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            downX = ev.x
+                            downY = ev.y
+                            moved = false
+                        }
+                        MotionEvent.ACTION_POINTER_DOWN -> moved = true
+                        MotionEvent.ACTION_MOVE -> {
+                            if (ev.pointerCount > 1 || abs(ev.x - downX) > touchSlop || abs(ev.y - downY) > touchSlop) {
+                                moved = true
+                            }
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            if (moved) {
+                                moved = false
+                                mapController.notifyUserMoved()
+                            }
+                        }
+                    }
+                    return super.dispatchTouchEvent(ev)
+                }
+            }
+            map.apply {
                 setTileSource(TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
+                // Harita yazılarını telefon yoğunluğuna göre büyüt: yakınlaşınca sokak isimleri okunur olur
+                setTilesScaledToDpi(true)
                 zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
                 minZoomLevel = 4.0
                 maxZoomLevel = 19.0
                 controller.setZoom(13.5)
                 controller.setCenter(GeoPoint(41.0370, 28.9750))
                 setUseDataConnection(true)
-            }.also { map ->
+            }.also { m ->
                 mapController.setLongPressHandler(onLongPress)
-                mapController.render(map, renderState)
+                mapController.setMapMovedListener(onMapMoved)
+                mapController.render(m, renderState)
             }
+            map
         },
         update = { map ->
             mapController.setLongPressHandler(onLongPress)
+            mapController.setMapMovedListener(onMapMoved)
             mapController.render(map, renderState)
         }
     )

@@ -28,8 +28,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yolasistani.nav.domain.model.ManeuverType
+import com.yolasistani.nav.domain.model.MapStyle
 import com.yolasistani.nav.domain.model.formatClock
 import com.yolasistani.nav.domain.model.formatDistanceMeters
 import com.yolasistani.nav.domain.model.formatDurationMinutes
@@ -82,6 +85,7 @@ import com.yolasistani.nav.ui.theme.trafficColor
 fun NavigationScreen(
     viewModel: NavigationViewModel,
     darkTheme: Boolean,
+    mapStyle: MapStyle,
     onExit: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -166,16 +170,19 @@ fun NavigationScreen(
         // Rotanın son noktasında damalı bitiş çizgisi bayrağı
         destinationPoint = if (state.hasRoute) state.polyline.lastOrNull() else null,
         destinationLabel = state.destinationName.ifBlank { null },
+        recenterKey = state.recenterKey,
+        recenterZoom = 17.0,
         vehicle = if (state.hasRoute) VehicleMarkerState(state.position, state.heading) else null,
         followVehicle = state.hasRoute && state.followVehicle,
-        nightMode = darkTheme
+        mapStyle = mapStyle
     )
 
     Box(modifier = Modifier.fillMaxSize()) {
         OsmMapView(
             renderState = renderState,
             modifier = Modifier.fillMaxSize(),
-            mapController = mapController
+            mapController = mapController,
+            onMapMoved = { viewModel.onMapPanned() }
         )
 
         if (!state.hasRoute) {
@@ -336,55 +343,71 @@ fun NavigationScreen(
             Spacer(modifier = Modifier.weight(1f))
 
             // ---------- ALT: yalnızca kalan süre, kalan mesafe, varış, hız ve hız limiti ----------
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 10.dp,
-                tonalElevation = 1.dp,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 10.dp)
-                    .padding(bottom = 8.dp)
+                    .padding(bottom = 8.dp),
+                horizontalAlignment = Alignment.End
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                // Harita elle kaydırıldıysa otomatik takip duraklar; bu düğme aracı ortalar ve takibi geri açar
+                if (!state.followVehicle && !state.isFinished) {
+                    FilledTonalButton(
+                        onClick = { viewModel.resumeFollow() },
+                        modifier = Modifier.padding(bottom = 8.dp)
                     ) {
-                        NavMetric(
-                            label = "Kalan süre",
-                            value = formatDurationMinutes(state.remainingDurationSeconds)
-                        )
-                        NavMetric(
-                            label = "Kalan mesafe",
-                            value = formatDistanceMeters(state.remainingDistanceMeters)
-                        )
-                        NavMetric(
-                            label = "Varış",
-                            value = formatClock(state.etaEpochMillis)
-                        )
-                        NavMetric(
-                            label = "Hız",
-                            value = "${state.speedKmh}",
-                            unit = "km/sa"
-                        )
-                        SpeedLimitBadge(
-                            limitKmh = state.speedLimitKmh,
-                            currentSpeedKmh = state.speedKmh
-                        )
+                        Icon(Icons.Filled.LocationOn, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Beni takip et")
                     }
-
-                    if (state.isFinished) {
-                        Spacer(Modifier.height(10.dp))
-                        Button(
-                            onClick = exitNavigation,
-                            modifier = Modifier.fillMaxWidth()
+                }
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 10.dp,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(Icons.Filled.CheckCircle, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Hedefe ulaştınız – Navigasyonu Bitir")
+                            NavMetric(
+                                label = "Kalan süre",
+                                value = formatDurationMinutes(state.remainingDurationSeconds)
+                            )
+                            NavMetric(
+                                label = "Kalan mesafe",
+                                value = formatDistanceMeters(state.remainingDistanceMeters)
+                            )
+                            NavMetric(
+                                label = "Varış",
+                                value = formatClock(state.etaEpochMillis)
+                            )
+                            NavMetric(
+                                label = "Hız",
+                                value = "${state.speedKmh}",
+                                unit = "km/sa"
+                            )
+                            SpeedLimitBadge(
+                                limitKmh = state.speedLimitKmh,
+                                currentSpeedKmh = state.speedKmh
+                            )
+                        }
+
+                        if (state.isFinished) {
+                            Spacer(Modifier.height(10.dp))
+                            Button(
+                                onClick = exitNavigation,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Hedefe ulaştınız – Navigasyonu Bitir")
+                            }
                         }
                     }
                 }

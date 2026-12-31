@@ -3,6 +3,7 @@ package com.yolasistani.nav.domain.repository
 import com.yolasistani.nav.domain.engine.ConstraintAvoidanceEngine
 import com.yolasistani.nav.domain.model.LatLng
 import com.yolasistani.nav.domain.model.MapHazard
+import com.yolasistani.nav.domain.model.MapStyle
 import com.yolasistani.nav.domain.model.Place
 import com.yolasistani.nav.domain.model.RouteResult
 import com.yolasistani.nav.domain.model.RoutingMode
@@ -58,6 +59,7 @@ interface SettingsRepository {
     fun observeSelectedVehicle(): Flow<VehicleType>
     fun observeRoutingMode(): Flow<RoutingMode>
     fun observeThemeMode(): Flow<ThemeMode>
+    fun observeMapStyle(): Flow<MapStyle>
 
     /** Kullanıcının son seçtiği hedefler (arama kutusu boşken "son aramalar" olarak gösterilir). */
     fun observeRecentPlaces(): Flow<List<Place>>
@@ -66,5 +68,6 @@ interface SettingsRepository {
     suspend fun saveSelectedVehicle(type: VehicleType)
     suspend fun saveRoutingMode(mode: RoutingMode)
     suspend fun saveThemeMode(mode: ThemeMode)
+    suspend fun saveMapStyle(style: MapStyle)
     suspend fun addRecentPlace(place: Place)
 }

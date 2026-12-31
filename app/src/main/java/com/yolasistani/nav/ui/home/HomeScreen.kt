@@ -6,9 +6,11 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Place
@@ -45,6 +48,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -56,6 +60,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -64,10 +70,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,7 +86,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +97,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yolasistani.nav.domain.model.MapStyle
 import com.yolasistani.nav.domain.model.Place
 import com.yolasistani.nav.domain.model.RouteOption
 import com.yolasistani.nav.domain.model.RoutingMode
@@ -105,12 +119,14 @@ import com.yolasistani.nav.ui.theme.TrafficRed
 import com.yolasistani.nav.ui.theme.TrafficYellow
 import com.yolasistani.nav.ui.theme.trafficColor
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
     darkTheme: Boolean,
+    mapStyle: MapStyle,
     onStartNavigation: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -119,6 +135,9 @@ fun HomeScreen(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
+    /** Kullanıcı haritayı kendi eliyle sürükleyip yakınlaştırdıysa "Konumuma dön" düğmesi öne çıkar. */
+    var userPanned by remember { mutableStateOf(false) }
+    var showMapStyleSheet by remember { mutableStateOf(false) }
 
     // Gerçek GPS konumu için izin iste: başlangıç noktası telefonun bulunduğu yer olur.
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -157,12 +176,17 @@ fun HomeScreen(
         Unit
     }
 
-    val renderState = buildMapRenderState(state, darkTheme)
+    val renderState = buildMapRenderState(state, mapStyle)
 
     LaunchedEffect(state.statusMessage) {
         val message = state.statusMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Long)
         viewModel.consumeStatusMessage()
+    }
+
+    // Yeni rota sığdırıldığında "Konumuma dön" uyarısı kalkar
+    LaunchedEffect(state.destination?.id, state.routeVersion) {
+        userPanned = false
     }
 
     BackHandler(enabled = state.showSearchResults) {
@@ -175,7 +199,8 @@ fun HomeScreen(
             renderState = renderState,
             modifier = Modifier.fillMaxSize(),
             mapController = mapController,
-            onLongPress = { point -> viewModel.onMapLongPress(point) }
+            onLongPress = { point -> viewModel.onMapLongPress(point) },
+            onMapMoved = { userPanned = true }
         )
 
         Column(modifier = Modifier.fillMaxSize()) {
@@ -415,6 +440,12 @@ fun HomeScreen(
                             content = MaterialTheme.colorScheme.onSurfaceVariant,
                             onClick = { viewModel.cycleThemeMode() }
                         )
+                        InfoPill(
+                            text = "Harita: ${state.mapStyle.label}",
+                            container = MaterialTheme.colorScheme.surfaceVariant,
+                            content = MaterialTheme.colorScheme.onSurfaceVariant,
+                            onClick = { showMapStyleSheet = true }
+                        )
                     }
                     Spacer(Modifier.width(6.dp))
                     FilledTonalIconButton(onClick = { viewModel.setProfileSheetVisible(true) }) {
@@ -433,24 +464,32 @@ fun HomeScreen(
                     .padding(horizontal = 10.dp)
                     .padding(bottom = 8.dp)
             ) {
-                // Konumuma git düğmesi
+                // Konumuma git / Konumuma dön düğmesi: harita elle kaydırıldıysa geniş "Konumuma dön" düğmesi olur
+                val recenterAction: () -> Unit = {
+                    userPanned = false
+                    when {
+                        state.userLocation != null -> viewModel.focusOnUser()
+                        !state.locationPermissionGranted || !state.preciseLocationGranted -> requestLocationPermission()
+                        state.locationError != null -> openLocationSettings()
+                        else -> viewModel.focusOnUser()
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 8.dp, end = 2.dp),
                     contentAlignment = Alignment.CenterEnd
                 ) {
-                    FilledTonalIconButton(
-                        onClick = {
-                            when {
-                                state.userLocation != null -> viewModel.focusOnUser()
-                                !state.locationPermissionGranted || !state.preciseLocationGranted -> requestLocationPermission()
-                                state.locationError != null -> openLocationSettings()
-                                else -> viewModel.focusOnUser()
-                            }
+                    if (userPanned) {
+                        FilledTonalButton(onClick = recenterAction) {
+                            Icon(Icons.Filled.LocationOn, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Konumuma dön")
                         }
-                    ) {
-                        Icon(Icons.Filled.LocationOn, contentDescription = "Konumuma git")
+                    } else {
+                        FilledTonalIconButton(onClick = recenterAction) {
+                            Icon(Icons.Filled.LocationOn, contentDescription = "Konumuma git")
+                        }
                     }
                 }
 
@@ -503,10 +542,76 @@ fun HomeScreen(
             }
         )
     }
+
+    if (showMapStyleSheet) {
+        MapStyleSheet(
+            selected = state.mapStyle,
+            onSelect = { style ->
+                viewModel.setMapStyle(style)
+                showMapStyleSheet = false
+            },
+            onDismiss = { showMapStyleSheet = false }
+        )
+    }
+}
+
+/** Harita görünümü seçim sayfası: Otomatik, Standart, Gece, Açık, Uydu, Arazi. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MapStyleSheet(
+    selected: MapStyle,
+    onSelect: (MapStyle) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 24.dp)) {
+            Text(
+                text = "Harita Görünümü",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "Gece seçeneği artık siyah filtre değil; sokak isimleri koyu zeminde de okunaklıdır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            MapStyle.values().forEach { style ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelect(style) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = style == selected, onClick = { onSelect(style) })
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = style.label, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = style.description,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Harita verisi © OpenStreetMap katkıcıları • koyu/açık: © CARTO • uydu: © Esri • topo: © OpenTopoMap (CC-BY-SA)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+        }
+    }
 }
 
 /** Harita üzerinde gösterilecek rotaları, tehlikeleri ve işaretleri hesaplar. */
-private fun buildMapRenderState(state: HomeUiState, darkTheme: Boolean): MapRenderState {
+private fun buildMapRenderState(state: HomeUiState, mapStyle: MapStyle): MapRenderState {
     val result = state.routeResult
     val selected = state.selectedRoute
     val lines = mutableListOf<MapRouteLine>()
@@ -566,14 +671,17 @@ private fun buildMapRenderState(state: HomeUiState, darkTheme: Boolean): MapRend
     val fitKey = if (destination == null) {
         null
     } else {
-        // Başlangıç GPS ile değiştiğinde de harita yeni rotaya sığsın diye koordinatlar da anahtara dahildir.
+        // GPS noktası saniyede bir milimetre düzeyinde değiştiği için koordinatlar anahtara DAHİL EDİLMEZ:
+        // aksi halde her GPS güncellemesi haritayı yeniden sığdırır, kullanıcı parmakla yakınlaştırdığında
+        // harita kendiliğinden küçülürdü. Sığdırma yalnızca yeni hedef / yeni rota / araç değişiminde yapılır.
         String.format(
-            Locale.US, "%.5f,%.5f|%s|%s|%s",
-            state.origin.position.lat,
-            state.origin.position.lng,
+            Locale.US, "%s|%s|%s|%d|%s|%s",
             destination.id,
             result?.options?.joinToString(",") { it.id }.orEmpty(),
-            state.selectedVehicle.name
+            state.selectedRouteId.orEmpty(),
+            state.routeVersion,
+            state.selectedVehicle.name,
+            state.routingMode.name
         )
     }
 
@@ -585,10 +693,11 @@ private fun buildMapRenderState(state: HomeUiState, darkTheme: Boolean): MapRend
         destinationPoint = destination?.position,
         destinationLabel = destination?.name,
         userLocation = state.userLocation,
-        userFocusKey = state.userLocationFocusKey,
+        recenterKey = state.userLocationFocusKey,
+        recenterZoom = 16.0,
         fitKey = fitKey,
         fitPoints = fitPoints,
-        nightMode = darkTheme
+        mapStyle = mapStyle
     )
 }
 
@@ -711,6 +820,13 @@ private fun RoutePreviewPanel(
     val route = state.selectedRoute ?: return
     val result = state.routeResult ?: return
     val destinationName = state.destination?.name.orEmpty()
+    val destinationId = state.destination?.id
+
+    // Bilgi kartı küçültülebilir: başlık/tutamaç aşağı çekilince veya dokunulunca kart kapanır (harita genişler),
+    // yukarı çekilince / tekrar dokunulunca detaylar ve alternatif rotalar açılır.
+    var expanded by rememberSaveable(destinationId) { mutableStateOf(true) }
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+    val dragThreshold = with(LocalDensity.current) { 36.dp.toPx() }
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -719,149 +835,204 @@ private fun RoutePreviewPanel(
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            // Başlık + güvenlik rozeti
-            Row(verticalAlignment = Alignment.Top) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (route.isRecommended) "Aracınız İçin En Güvenli Rota" else route.title,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = "${state.origin.name} → $destinationName",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (route.isSafeForVehicle) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.errorContainer
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+            // Tutamak + başlık: dokununca aç/kapa, aşağı/yukarı sürükleyince aç/kapa
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragStart = { dragAccum = 0f },
+                            onDragEnd = {
+                                if (dragAccum > dragThreshold) expanded = false
+                                else if (dragAccum < -dragThreshold) expanded = true
+                                dragAccum = 0f
+                            },
+                            onDragCancel = { dragAccum = 0f }
+                        ) { _, dragAmount -> dragAccum += dragAmount }
                     }
-                ) {
-                    Text(
-                        text = if (route.isSafeForVehicle) "Güvenli" else "Kısıtlı",
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (route.isSafeForVehicle) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        }
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            // Süre / mesafe / ETA
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                MetricBlock(value = formatDurationMinutes(route.durationSeconds), label = "Süre")
-                MetricBlock(value = formatDistanceMeters(route.distanceMeters), label = "Mesafe")
-                MetricBlock(
-                    value = formatClock(System.currentTimeMillis() + (route.durationSeconds * 1000).toLong()),
-                    label = "Tahmini varış"
-                )
-            }
-
-            // Kısıtlama nedeniyle alternatif rota bilgisi
-            val notice = result.notice
-            if (!notice.isNullOrBlank()) {
-                Spacer(Modifier.height(8.dp))
-                InfoBanner(
-                    text = notice,
-                    container = MaterialTheme.colorScheme.primaryContainer,
-                    content = MaterialTheme.colorScheme.onPrimaryContainer,
-                    icon = Icons.Filled.Info
-                )
-            }
-
-            // Kaçınılan engeller kartı
-            if (route.avoidedHazards.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                InfoBanner(
-                    title = "Kaçınılan engeller",
-                    text = summarizeAvoidedHazards(route.avoidedHazards),
-                    container = MaterialTheme.colorScheme.secondaryContainer,
-                    content = MaterialTheme.colorScheme.onSecondaryContainer,
-                    icon = Icons.Filled.CheckCircle
-                )
-            }
-
-            // Seçili rota araca uymuyorsa ihlalleri göster
-            if (route.violations.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                InfoBanner(
-                    title = "Aracınıza uygun olmayan kısıtlamalar",
-                    text = route.violations.joinToString("\n") { "• ${it.title}: ${it.reason}" },
-                    container = MaterialTheme.colorScheme.errorContainer,
-                    content = MaterialTheme.colorScheme.onErrorContainer,
-                    icon = Icons.Filled.Warning,
-                    iconTint = MaterialTheme.colorScheme.error
-                )
-            }
-
-            // Trafik akış renkleri: yalnızca gerçek trafik verisi (TomTom) geldiyse gösterilir
-            if (route.trafficSpans.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
+                    .clickable { expanded = !expanded }
+            ) {
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
                 ) {
-                    TrafficLegendItem(TrafficGreen, "Akıcı")
-                    TrafficLegendItem(TrafficYellow, "Hafif")
-                    TrafficLegendItem(TrafficOrange, "Yoğun")
-                    TrafficLegendItem(TrafficRed, "Ağır")
-                    Text(
-                        text = "Trafik: TomTom",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 2.dp, bottom = 6.dp)
+                            .size(width = 40.dp, height = 4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
                     )
                 }
-            } else if (state.isLoadingTraffic) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Trafik bilgisi alınıyor…",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else if (state.trafficUnavailable) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Trafik bilgisi alınamadı — rota tek renk gösteriliyor.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (route.isRecommended) "Aracınız İçin En Güvenli Rota" else route.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (expanded) {
+                            Text(
+                                text = "${state.origin.name} → $destinationName",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Text(
+                                text = "${formatDurationMinutes(route.durationSeconds)} • ${formatDistanceMeters(route.distanceMeters)} • Varış " +
+                                    formatClock(System.currentTimeMillis() + (route.durationSeconds * 1000).toLong()),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (route.isSafeForVehicle) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer
+                        }
+                    ) {
+                        Text(
+                            text = if (route.isSafeForVehicle) "Güvenli" else "Kısıtlı",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (route.isSafeForVehicle) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            }
+                        )
+                    }
+                    Icon(
+                        imageVector = if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                        contentDescription = if (expanded) "Kartı küçült" else "Kartı büyüt",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
             }
 
-            // Alternatif rotaları karşılaştırma kartları
-            if (result.options.size > 1) {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Rota seçeneklerini karşılaştır",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(6.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(result.options, key = { it.id }) { option ->
-                        RouteOptionCard(
-                            option = option,
-                            selected = option.id == route.id,
-                            onClick = { viewModel.selectRoute(option.id) }
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(8.dp))
+
+                    // Süre / mesafe / ETA
+                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        MetricBlock(value = formatDurationMinutes(route.durationSeconds), label = "Süre")
+                        MetricBlock(value = formatDistanceMeters(route.distanceMeters), label = "Mesafe")
+                        MetricBlock(
+                            value = formatClock(System.currentTimeMillis() + (route.durationSeconds * 1000).toLong()),
+                            label = "Tahmini varış"
                         )
+                    }
+
+                    // Kısıtlama nedeniyle alternatif rota bilgisi
+                    val notice = result.notice
+                    if (!notice.isNullOrBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        InfoBanner(
+                            text = notice,
+                            container = MaterialTheme.colorScheme.primaryContainer,
+                            content = MaterialTheme.colorScheme.onPrimaryContainer,
+                            icon = Icons.Filled.Info
+                        )
+                    }
+
+                    // Kaçınılan engeller kartı
+                    if (route.avoidedHazards.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        InfoBanner(
+                            title = "Kaçınılan engeller",
+                            text = summarizeAvoidedHazards(route.avoidedHazards),
+                            container = MaterialTheme.colorScheme.secondaryContainer,
+                            content = MaterialTheme.colorScheme.onSecondaryContainer,
+                            icon = Icons.Filled.CheckCircle
+                        )
+                    }
+
+                    // Seçili rota araca uymuyorsa ihlalleri göster
+                    if (route.violations.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        InfoBanner(
+                            title = "Aracınıza uygun olmayan kısıtlamalar",
+                            text = route.violations.joinToString("\n") { "• ${it.title}: ${it.reason}" },
+                            container = MaterialTheme.colorScheme.errorContainer,
+                            content = MaterialTheme.colorScheme.onErrorContainer,
+                            icon = Icons.Filled.Warning,
+                            iconTint = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    // Trafik akış renkleri: yalnızca gerçek trafik verisi (TomTom) geldiyse gösterilir
+                    if (route.trafficSpans.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            TrafficLegendItem(TrafficGreen, "Akıcı")
+                            TrafficLegendItem(TrafficYellow, "Hafif")
+                            TrafficLegendItem(TrafficOrange, "Yoğun")
+                            TrafficLegendItem(TrafficRed, "Ağır")
+                            Text(
+                                text = "Trafik: TomTom",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else if (state.isLoadingTraffic) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Trafik bilgisi alınıyor…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (state.trafficUnavailable) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Trafik bilgisi alınamadı — rota tek renk gösteriliyor.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    // Alternatif rotaları karşılaştırma kartları
+                    if (result.options.size > 1) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Rota seçeneklerini karşılaştır",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        val recommended = result.options.firstOrNull { it.isRecommended } ?: result.options.firstOrNull()
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(result.options, key = { it.id }) { option ->
+                                RouteOptionCard(
+                                    option = option,
+                                    recommended = recommended,
+                                    selected = option.id == route.id,
+                                    onClick = { viewModel.selectRoute(option.id) }
+                                )
+                            }
+                        }
                     }
                 }
             }
 
             Spacer(Modifier.height(10.dp))
 
-            // Aksiyon: yalnızca Başla (simülasyon düğmesi kaldırıldı)
+            // Aksiyon: yalnızca Başla (simülasyon düğmesi kaldırıldı) — kart küçültülse de görünür kalır
             Button(
                 onClick = {
                     if (viewModel.prepareNavigation()) onStartNavigation()
@@ -944,6 +1115,7 @@ private fun InfoBanner(
 @Composable
 private fun RouteOptionCard(
     option: RouteOption,
+    recommended: RouteOption?,
     selected: Boolean,
     onClick: () -> Unit
 ) {
@@ -980,6 +1152,18 @@ private fun RouteOptionCard(
                 text = "${formatDurationMinutes(option.durationSeconds)} • ${formatDistanceMeters(option.distanceMeters)}",
                 style = MaterialTheme.typography.titleMedium
             )
+            // Alternatifin önerilen rotaya göre farkı ("Benzer süre" mi, kaç dk/km fark) açıkça yazılır
+            val base = recommended
+            if (base != null && base.id != option.id) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = describeRouteDelta(option, base),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Spacer(Modifier.height(4.dp))
             val statusText = when {
                 !option.isSafeForVehicle -> "${option.violations.size} kısıtlama ihlali"
@@ -999,6 +1183,31 @@ private fun RouteOptionCard(
             )
         }
     }
+}
+
+/** Alternatif rotanın önerilen rotaya göre süre/mesafe farkını okunur Türkçe metne çevirir. */
+private fun describeRouteDelta(option: RouteOption, recommended: RouteOption): String {
+    val diffMinutes = Math.round((option.durationSeconds - recommended.durationSeconds) / 60.0).toInt()
+    val diffKm = (option.distanceMeters - recommended.distanceMeters) / 1000.0
+    if (diffMinutes == 0 && abs(diffKm) < 0.4) return "Benzer süre ve mesafe"
+    val parts = mutableListOf<String>()
+    parts.add(
+        when {
+            diffMinutes < 0 -> "${-diffMinutes} dk daha hızlı"
+            diffMinutes > 0 -> "$diffMinutes dk daha uzun"
+            else -> "Aynı süre"
+        }
+    )
+    if (abs(diffKm) >= 0.1) {
+        parts.add(
+            if (diffKm < 0) {
+                String.format(Locale.US, "%.1f km daha kısa", -diffKm)
+            } else {
+                String.format(Locale.US, "%.1f km daha uzun", diffKm)
+            }
+        )
+    }
+    return "Önerilene göre: " + parts.joinToString(", ")
 }
 
 @Composable

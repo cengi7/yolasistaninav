@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.yolasistani.nav.domain.model.LatLng
+import com.yolasistani.nav.domain.model.MapStyle
 import com.yolasistani.nav.domain.model.Place
 import com.yolasistani.nav.domain.model.PlaceCategory
 import com.yolasistani.nav.domain.model.RoutingMode
@@ -32,6 +33,7 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
         // v2: eski sürümde varsayılan "demo" olarak kalıp kaydedilmiş olabilecek değeri yok sayıp canlı modla başla
         val ROUTING_MODE = stringPreferencesKey("routing_mode_v2")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val MAP_STYLE = stringPreferencesKey("map_style_v1")
         val RECENT_PLACES = stringPreferencesKey("recent_places_v1")
         fun profile(type: VehicleType) = stringPreferencesKey("profile_${type.name}")
     }
@@ -86,6 +88,15 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
 
     override suspend fun saveThemeMode(mode: ThemeMode) {
         context.settingsDataStore.edit { prefs -> prefs[Keys.THEME_MODE] = mode.name }
+    }
+
+    override fun observeMapStyle(): Flow<MapStyle> = safeData.map { prefs ->
+        val raw = prefs[Keys.MAP_STYLE]
+        runCatching { MapStyle.valueOf(raw ?: "") }.getOrDefault(MapStyle.AUTO)
+    }
+
+    override suspend fun saveMapStyle(style: MapStyle) {
+        context.settingsDataStore.edit { prefs -> prefs[Keys.MAP_STYLE] = style.name }
     }
 
     override fun observeRecentPlaces(): Flow<List<Place>> = safeData.map { prefs ->

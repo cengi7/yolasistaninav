@@ -12,7 +12,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yolasistani.nav.di.ServiceLocator
+import com.yolasistani.nav.domain.model.MapStyle
 import com.yolasistani.nav.domain.model.ThemeMode
+import com.yolasistani.nav.domain.model.resolveMapStyle
 import com.yolasistani.nav.ui.AppNavHost
 import com.yolasistani.nav.ui.theme.YolAsistaniTheme
 import com.yolasistani.nav.ui.theme.resolveDarkTheme
@@ -27,6 +29,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by ServiceLocator.settingsRepository.observeThemeMode()
                 .collectAsStateWithLifecycle(initialValue = ThemeMode.AUTO)
+            val mapStylePreference by ServiceLocator.settingsRepository.observeMapStyle()
+                .collectAsStateWithLifecycle(initialValue = MapStyle.AUTO)
 
             // Otomatik gece modu için saat başı güncellenen saat bilgisi
             var hourOfDay by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
@@ -43,7 +47,10 @@ class MainActivity : ComponentActivity() {
                 hourOfDay = hourOfDay
             )
             YolAsistaniTheme(darkTheme = darkTheme) {
-                AppNavHost(darkTheme = darkTheme)
+                AppNavHost(
+                    darkTheme = darkTheme,
+                    mapStyle = resolveMapStyle(mapStylePreference, darkTheme)
+                )
             }
         }
     }

@@ -7,6 +7,7 @@ import com.yolasistani.nav.data.location.DeviceLocation
 import com.yolasistani.nav.di.ServiceLocator
 import com.yolasistani.nav.domain.model.LatLng
 import com.yolasistani.nav.domain.model.MapHazard
+import com.yolasistani.nav.domain.model.MapStyle
 import com.yolasistani.nav.domain.model.Place
 import com.yolasistani.nav.domain.model.RouteOption
 import com.yolasistani.nav.domain.model.RouteResult
@@ -36,6 +37,8 @@ data class HomeUiState(
     val profiles: Map<VehicleType, VehicleProfile> = VehicleType.values().associateWith { VehicleProfile.defaultFor(it) },
     val routingMode: RoutingMode = RoutingMode.ONLINE,
     val themeMode: ThemeMode = ThemeMode.AUTO,
+    /** Harita görünümü tercihi (Otomatik / Standart / Gece / Açık / Uydu / Arazi). */
+    val mapStyle: MapStyle = MapStyle.AUTO,
     val origin: Place = DemoNetworkData.defaultOrigin,
     /** Uygulama açılışında hedef seçili değildir; rota ancak kullanıcı hedef seçince hesaplanır. */
     val destination: Place? = null,
@@ -66,7 +69,11 @@ data class HomeUiState(
     /** Seçili rotanın trafik verisi alınıyor mu? (TomTom anahtarı yoksa hiç true olmaz.) */
     val isLoadingTraffic: Boolean = false,
     /** Trafik servisi yapılandırılmış ama veri alınamadıysa true (rota tek renk kalır). */
-    val trafficUnavailable: Boolean = false
+    val trafficUnavailable: Boolean = false,
+    /** Başarılı her rota hesabında artar; haritanın yeni rotaya sığdırılması için kullanılır. */
+    val routeVersion: Int = 0,
+    /** Mevcut [routeResult]'ın hangi istek anahtarına ait olduğu (başarısız yeniden hesapta eski rota korunur). */
+    val routeResultKey: String? = null
 ) {
     val profile: VehicleProfile
         get() = profiles[selectedVehicle] ?: VehicleProfile.defaultFor(selectedVehicle)
@@ -116,12 +123,14 @@ class HomeViewModel : ViewModel() {
             val vehicle = settings.observeSelectedVehicle().first()
             val mode = settings.observeRoutingMode().first()
             val theme = settings.observeThemeMode().first()
+            val mapStyle = settings.observeMapStyle().first()
             _uiState.update {
                 it.copy(
                     profiles = profiles,
                     selectedVehicle = vehicle,
                     routingMode = mode,
-                    themeMode = theme
+                    themeMode = theme,
+                    mapStyle = mapStyle
                 )
             }
             refreshHazards()
@@ -147,6 +156,11 @@ class HomeViewModel : ViewModel() {
         viewModelScope.launch {
             settings.observeThemeMode().drop(1).collect { mode ->
                 _uiState.update { it.copy(themeMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            settings.observeMapStyle().drop(1).collect { style ->
+                _uiState.update { it.copy(mapStyle = style) }
             }
         }
         viewModelScope.launch {
@@ -241,6 +255,13 @@ class HomeViewModel : ViewModel() {
         }
         _uiState.update { it.copy(themeMode = next) }
         viewModelScope.launch { settings.saveThemeMode(next) }
+    }
+
+    /** Harita görünümü tercihini değiştirir (otomatik / standart / gece / açık / uydu / arazi). */
+    fun setMapStyle(style: MapStyle) {
+        if (_uiState.value.mapStyle == style) return
+        _uiState.update { it.copy(mapStyle = style) }
+        viewModelScope.launch { settings.saveMapStyle(style) }
     }
 
     fun setProfileSheetVisible(visible: Boolean) {
@@ -516,6 +537,8 @@ class HomeViewModel : ViewModel() {
         val destination = state.destination ?: return
         val profile = state.profile
         val useDemoNodes = state.routingMode == RoutingMode.DEMO
+        // Aynı hedef + araç + mod için yapılan yeniden hesap başarısız olursa mevcut rota korunur.
+        val requestKey = "${destination.id}|${state.selectedVehicle.name}|${profile.hashCode()}|${state.routingMode.name}"
 
         calculationGeneration++
         val generation = calculationGeneration
@@ -559,19 +582,33 @@ class HomeViewModel : ViewModel() {
                 RouteResult(
                     options = emptyList(),
                     recommendedId = null,
-                    notice = "Rota hesaplanamadı: ${error.message ?: "bilinmeyen hata"}",
+                    notice = "Rota hesaplanamadı. İnternet bağlantınızı kontrol edip \"Tekrar Dene\"ye basın.",
                     source = if (state.routingMode == RoutingMode.DEMO) RouteSource.DEMO else RouteSource.LIVE
                 )
             }
             if (generation != calculationGeneration) return@launch
             _uiState.update { current ->
-                current.copy(
-                    isCalculatingRoutes = false,
-                    routeResult = result,
-                    selectedRouteId = result.recommendedId ?: result.options.firstOrNull()?.id,
-                    statusMessage = result.notice
-                        ?: if (result.options.isEmpty()) "Bu araç profili için güvenli rota bulunamadı." else null
-                )
+                val keepPrevious = result.options.isEmpty() &&
+                    current.routeResult?.options?.isNotEmpty() == true &&
+                    current.routeResultKey == requestKey
+                if (keepPrevious) {
+                    // Yolda giderken (GPS değişimiyle) yapılan yeniden hesap başarısız oldu: mevcut rota korunur,
+                    // böylece navigasyon/rota bir anda kaybolmaz.
+                    current.copy(
+                        isCalculatingRoutes = false,
+                        statusMessage = "Rota güncellenemedi (bağlantı sorunu). Mevcut rota kullanılmaya devam ediyor."
+                    )
+                } else {
+                    current.copy(
+                        isCalculatingRoutes = false,
+                        routeResult = result,
+                        selectedRouteId = result.recommendedId ?: result.options.firstOrNull()?.id,
+                        routeVersion = if (result.options.isNotEmpty()) current.routeVersion + 1 else current.routeVersion,
+                        routeResultKey = if (result.options.isNotEmpty()) requestKey else current.routeResultKey,
+                        statusMessage = result.notice
+                            ?: if (result.options.isEmpty()) "Bu araç profili için güvenli rota bulunamadı." else null
+                    )
+                }
             }
             if (result.options.isNotEmpty()) {
                 trafficCache.clear()

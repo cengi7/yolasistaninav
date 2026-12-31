@@ -63,6 +63,8 @@ data class NavigationUiState(
     val isFinished: Boolean = false,
     val voiceEnabled: Boolean = true,
     val followVehicle: Boolean = true,
+    /** "Beni takip et" düğmesine basıldığında artar; harita aracın konumuna anında ortalanır. */
+    val recenterKey: Int = 0,
     val isUsingGps: Boolean = false,
     /** Rota için gerçek trafik renk parçaları (yoksa boş → rota mavi çizilir). */
     val trafficSpans: List<TrafficSpan> = emptyList()
@@ -296,6 +298,19 @@ class NavigationViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             tts.speak("Sesli yönlendirme açık")
         }
+    }
+
+    /** Kullanıcı navigasyon sırasında haritayı elle sürükledi / yakınlaştırdı: otomatik takip duraklar. */
+    fun onMapPanned() {
+        val state = _uiState.value
+        if (state.hasRoute && state.followVehicle) {
+            _uiState.update { it.copy(followVehicle = false) }
+        }
+    }
+
+    /** "Beni takip et" düğmesi: haritayı aracın konumuna ortalar ve otomatik takibi geri açar. */
+    fun resumeFollow() {
+        _uiState.update { it.copy(followVehicle = true, recenterKey = it.recenterKey + 1) }
     }
 
     /** Kullanıcı konum iznini verdikten sonra gerçek konum takibini başlatmayı dener. */
