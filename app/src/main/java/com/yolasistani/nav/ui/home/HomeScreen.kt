@@ -640,7 +640,7 @@ private fun buildMapRenderState(state: HomeUiState, mapStyle: MapStyle): MapRend
                 id = selected.id,
                 points = selected.polyline,
                 color = if (selected.isSafeForVehicle) RouteSafeBlue.toArgb() else RouteUnsafeRed.toArgb(),
-                widthDp = 8f
+                widthDp = 6f
             )
         )
         // Gerçek trafik verisi varsa (TomTom): rota akıcı=yeşil, hafif=sarı, yoğun=turuncu, ağır=kırmızı
@@ -652,7 +652,7 @@ private fun buildMapRenderState(state: HomeUiState, mapStyle: MapStyle): MapRend
                         id = "${selected.id}_traffic_$index",
                         points = span.points,
                         color = trafficColor(span.level).toArgb(),
-                        widthDp = 8f
+                        widthDp = 6f
                     )
                 )
             }

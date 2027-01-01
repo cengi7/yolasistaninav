@@ -145,7 +145,7 @@ fun NavigationScreen(
                 id = "active_route",
                 points = state.polyline,
                 color = if (state.routeSafe) RouteSafeBlue.toArgb() else RouteUnsafeRed.toArgb(),
-                widthDp = 8f
+                widthDp = 6f
             )
         )
         // Trafik verisi varsa rota akıcı=yeşil, hafif=sarı, yoğun=turuncu, ağır=kırmızı parçalarla boyanır
@@ -156,7 +156,7 @@ fun NavigationScreen(
                         id = "active_traffic_$index",
                         points = span.points,
                         color = trafficColor(span.level).toArgb(),
-                        widthDp = 8f
+                        widthDp = 6f
                     )
                 )
             }
@@ -167,6 +167,8 @@ fun NavigationScreen(
     }
     val renderState = MapRenderState(
         routes = routeLines,
+        // Rotanın başlangıcı küçük bir nokta olarak gösterilir
+        startPoint = if (state.hasRoute) state.polyline.firstOrNull() else null,
         // Rotanın son noktasında damalı bitiş çizgisi bayrağı
         destinationPoint = if (state.hasRoute) state.polyline.lastOrNull() else null,
         destinationLabel = state.destinationName.ifBlank { null },

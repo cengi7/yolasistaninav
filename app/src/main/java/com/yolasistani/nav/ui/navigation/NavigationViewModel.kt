@@ -14,8 +14,8 @@ import com.yolasistani.nav.domain.model.RouteOption
 import com.yolasistani.nav.domain.model.RouteStep
 import com.yolasistani.nav.domain.model.TrafficSpan
 import com.yolasistani.nav.domain.model.normalizeHeading
-import com.yolasistani.nav.domain.model.pointAlongPolyline
 import com.yolasistani.nav.domain.model.polylineLengthMeters
+import com.yolasistani.nav.domain.model.routePoseAlongPolyline
 import com.yolasistani.nav.domain.model.summarizeAvoidedHazards
 import com.yolasistani.nav.domain.model.VehicleProfile
 import kotlinx.coroutines.Job
@@ -96,6 +96,15 @@ class NavigationViewModel(application: Application) : AndroidViewModel(applicati
     private var gpsActive: Boolean = false
     private var screenStarted: Boolean = false
 
+    /**
+     * GPS modunda rota üzerinde en son bulunulan geometrik mesafe (metre).
+     * U dönüşlerinde gidiş ve dönüş yönü aynı yoldan geçtiği için izdüşüm belirsizleşir;
+     * bu değer, ilerlemenin geriye sıçramaması için ipucu olarak kullanılır.
+     */
+    private var lastAlongMeters: Double? = null
+    /** GPS modunda son geçerli yön; konum/yön bilgisi geçici olarak kaybolursa ok sıçramasın. */
+    private var lastGpsHeading: Float? = null
+
     private var warnedStep: Int = -1
     private var announcedApproachStep: Int = -1
     private var announcedNowStep: Int = -1
@@ -152,6 +161,8 @@ class NavigationViewModel(application: Application) : AndroidViewModel(applicati
         if (route == null) return
         if (simulationJob?.isActive == true) return
         stopGps()
+        lastAlongMeters = null
+        lastGpsHeading = null
 
         if (_uiState.value.isFinished) {
             resetAnnouncementFlags()
@@ -219,6 +230,8 @@ class NavigationViewModel(application: Application) : AndroidViewModel(applicati
         if (!runCatching { tracker.start() }.getOrDefault(false)) return false
         startGpsCollector(tracker)
         gpsActive = true
+        lastAlongMeters = null
+        lastGpsHeading = null
         _uiState.update { it.copy(isUsingGps = true) }
         return true
     }
@@ -260,17 +273,29 @@ class NavigationViewModel(application: Application) : AndroidViewModel(applicati
         val current = _uiState.value
         if (current.isSimulating || route == null || current.isFinished) return
 
-        val (along, lateral) = projectOntoPolyline(current.polyline, LatLng(lat, lng))
+        val (along, lateral) = projectOntoPolyline(current.polyline, LatLng(lat, lng), lastAlongMeters)
+        lastAlongMeters = along
         val speedKmh = if (speedMps != null) (speedMps * 3.6f).roundToInt().coerceIn(0, 160) else current.speedKmh
-        val heading = if (bearingDegrees != null) normalizeHeading(bearingDegrees.toDouble()) else null
         val nextDistance = (along / polylineGeomLength.coerceAtLeast(1.0) * totalDistance).coerceIn(0.0, totalDistance)
+
+        // Yön: rota üzerindeyken her zaman rota geometrisinden alınır. GPS'in bildirdiği yön
+        // (bearing) düşük hızlarda ve U dönüşlerinde eski yönü göstermeye devam eder; bu yüzden
+        // rotadan çıkılmadıkça kullanılmaz. Rotadan çıkınca, hareket varsa GPS yönüne geçilir.
+        val onRoute = lateral <= 50.0
+        val gpsMoving = speedMps != null && speedMps >= 1.5f
+        val gpsHeading = if (bearingDegrees != null && gpsMoving) normalizeHeading(bearingDegrees.toDouble()) else null
+        val headingOverride: Float? = when {
+            onRoute -> null
+            gpsHeading != null -> gpsHeading.also { lastGpsHeading = it }
+            else -> lastGpsHeading ?: current.heading
+        }
 
         val newState = derive(
             base = current,
             distanceAlong = nextDistance,
             speedKmh = speedKmh,
             pose = LatLng(lat, lng),
-            headingOverride = heading
+            headingOverride = headingOverride
         )
         val offRoute = lateral > 60.0
         _uiState.value = newState.copy(
@@ -429,9 +454,12 @@ class NavigationViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             0.0
         }
-        val (geomPos, geomHeading) = pointAlongPolyline(base.polyline, geometryDistance)
+        // Konum + yön: yön, önümüzdeki birkaç metrelik güzergâha da bakılarak hesaplanır;
+        // böylece ok dönüşlere gelmeden doğru yöne döner ve U dönüşünde yanlış yönü göstermez.
+        val routePose = routePoseAlongPolyline(base.polyline, geometryDistance)
+        val geomPos = routePose.position
         val position = pose ?: geomPos
-        val heading = headingOverride ?: geomHeading
+        val heading = headingOverride ?: routePose.heading
 
         // Kalan süre: mevcut adımın kalan kısmı + sonraki adımlar
         var remainingDuration = 0.0
@@ -516,12 +544,22 @@ class NavigationViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    /** Bir noktayı poligona iz düşürür: (poligon üzerindeki mesafe, yanal sapma). */
-    private fun projectOntoPolyline(polyline: List<LatLng>, point: LatLng): Pair<Double, Double> {
+    /**
+     * Bir noktayı poligona iz düşürür: (poligon üzerindeki mesafe, yanal sapma).
+     *
+     * [expectedAlong] verilmişse (GPS modunda önceki ilerleme) ve noktaya neredeyse aynı uzaklıkta
+     * birden fazla parça varsa — örneğin U dönüşünde olduğu gibi gidiş ve dönüş aynı sokaktan
+     * geçiyorsa — ilerlemeyi geriye sıçratmayan, önde olan parça seçilir.
+     */
+    private fun projectOntoPolyline(
+        polyline: List<LatLng>,
+        point: LatLng,
+        expectedAlong: Double? = null
+    ): Pair<Double, Double> {
         if (polyline.isEmpty()) return 0.0 to Double.MAX_VALUE
         if (polyline.size == 1) return 0.0 to polyline[0].distanceMetersTo(point)
 
-        var bestAlong = 0.0
+        val candidates = ArrayList<Pair<Double, Double>>()
         var bestLateral = Double.MAX_VALUE
         var cumulative = 0.0
         val metersPerLat = 110_540.0
@@ -542,12 +580,23 @@ class NavigationViewModel(application: Application) : AndroidViewModel(applicati
             val cx = ax + dx * t
             val cy = ay + dy * t
             val lateral = sqrt(cx * cx + cy * cy)
-            if (lateral < bestLateral) {
-                bestLateral = lateral
-                bestAlong = cumulative + segLen * t
-            }
+            if (lateral < bestLateral) bestLateral = lateral
+            candidates.add((cumulative + segLen * t) to lateral)
             cumulative += segLen
         }
-        return bestAlong to bestLateral
+        if (candidates.isEmpty()) return 0.0 to bestLateral
+
+        if (expectedAlong == null) {
+            return candidates.minByOrNull { it.second } ?: (0.0 to bestLateral)
+        }
+        // Neredeyse aynı yanal sapmayı veren parçalar (üst üste binen U dönüşü yolu) arasından,
+        // ilerlemeyi geriye sıçratmayan en öndeki parça seçilir. Örn. U dönüşünde gidiş parçası
+        // 510 m, dönüş parçası 690 m gösteriyorsa 690 m seçilir.
+        val near = candidates.filter { it.second <= bestLateral + 5.0 }
+        val maxStepMeters = 100.0
+        val reachable = near.filter { it.first <= expectedAlong + maxStepMeters }
+        val chosen = reachable.maxByOrNull { it.first }
+            ?: near.minByOrNull { abs(it.first - expectedAlong) }
+        return chosen ?: candidates.minByOrNull { it.second } ?: (0.0 to bestLateral)
     }
 }
