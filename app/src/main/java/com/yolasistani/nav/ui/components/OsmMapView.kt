@@ -19,6 +19,7 @@ import com.yolasistani.nav.domain.model.LatLng
 import com.yolasistani.nav.domain.model.MapHazard
 import com.yolasistani.nav.domain.model.MapStyle
 import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.tileprovider.MapTileProviderBasic
 import org.osmdroid.tileprovider.tilesource.ITileSource
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -30,6 +31,7 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.TilesOverlay
 import kotlin.math.abs
 
 /** Haritada çizilecek rota çizgisi. */
@@ -73,7 +75,7 @@ data class MapRenderState(
  * Varsayılan XYTileSource yalnızca "z/x/y" sırasını bilir; uydu görüntüleri gibi "z/y/x" isteyen
  * servisler için şablon tabanlı bu sınıf kullanılır.
  */
-private class TemplateTileSource(
+internal class TemplateTileSource(
     name: String,
     zoomMin: Int,
     zoomMax: Int,
@@ -104,27 +106,58 @@ internal object MapTiles {
     /** Klasik OpenStreetMap görünümü. */
     val standard: ITileSource by lazy { TileSourceFactory.MAPNIK }
 
-    /** Koyu zemin üzerinde okunaklı açık renk sokak yazıları (CARTO Dark Matter). Renk filtresi gerektirmez. */
+    // NOT: CARTO basemaps (basemaps.cartocdn.com) 2026'dan itibaren API anahtarı olmadan
+    // "API KEY REQUIRED" filigranlı boş karo döndürüyor. Bu yüzden koyu/açık stiller,
+    // API anahtarı gerektirmeyen Esri Gray Canvas servislerine taşındı (karo sırası z/y/x).
+    // Esri base karoları yazısızdır; sokak/yer adları ayrı "Reference" katmanından gelir
+    // (şeffaf PNG) ve MapController bunu ikinci bir TilesOverlay olarak base'in üstüne bindirir.
+    private const val ESRI_CREDIT = "© Esri, HERE, Garmin, $OSM_CREDIT"
+
+    /** Koyu zemin üzerinde açık renk sokak yazıları (Esri Dark Gray Canvas — base katmanı). */
     val night: ITileSource by lazy {
         TemplateTileSource(
-            name = "CartoDarkMatter",
+            name = "EsriDarkGrayBase",
             zoomMin = 0,
-            zoomMax = 20,
-            urlTemplate = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-            subdomains = listOf("a", "b", "c", "d"),
-            copyright = "$OSM_CREDIT © CARTO"
+            zoomMax = 16,
+            urlTemplate = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+            subdomains = emptyList(),
+            copyright = ESRI_CREDIT
         )
     }
 
-    /** Sade, az renkli açık harita (CARTO Positron). */
+    /** Gece stilinin şeffaf yazı/etiket katmanı. */
+    val nightLabels: ITileSource by lazy {
+        TemplateTileSource(
+            name = "EsriDarkGrayReference",
+            zoomMin = 0,
+            zoomMax = 16,
+            urlTemplate = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+            subdomains = emptyList(),
+            copyright = ESRI_CREDIT
+        )
+    }
+
+    /** Sade, az renkli açık harita (Esri Light Gray Canvas — base katmanı). */
     val light: ITileSource by lazy {
         TemplateTileSource(
-            name = "CartoPositron",
+            name = "EsriLightGrayBase",
             zoomMin = 0,
-            zoomMax = 20,
-            urlTemplate = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
-            subdomains = listOf("a", "b", "c", "d"),
-            copyright = "$OSM_CREDIT © CARTO"
+            zoomMax = 16,
+            urlTemplate = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+            subdomains = emptyList(),
+            copyright = ESRI_CREDIT
+        )
+    }
+
+    /** Açık stilin şeffaf yazı/etiket katmanı. */
+    val lightLabels: ITileSource by lazy {
+        TemplateTileSource(
+            name = "EsriLightGrayReference",
+            zoomMin = 0,
+            zoomMax = 16,
+            urlTemplate = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+            subdomains = emptyList(),
+            copyright = ESRI_CREDIT
         )
     }
 
@@ -160,10 +193,17 @@ internal object MapTiles {
         MapStyle.STANDARD, MapStyle.AUTO -> standard
     }
 
+    /** Base karonun üstüne bindirilecek şeffaf yazı katmanı (yoksa null). */
+    fun labelSourceFor(style: MapStyle): ITileSource? = when (style) {
+        MapStyle.NIGHT -> nightLabels
+        MapStyle.LIGHT -> lightLabels
+        else -> null
+    }
+
     fun maxZoomFor(style: MapStyle): Double = when (style) {
         MapStyle.TERRAIN -> 17.0
         MapStyle.SATELLITE -> 19.0
-        MapStyle.NIGHT, MapStyle.LIGHT -> 20.0
+        MapStyle.NIGHT, MapStyle.LIGHT -> 19.0
         MapStyle.STANDARD, MapStyle.AUTO -> 19.0
     }
 }
@@ -179,6 +219,7 @@ class MapController {
     private var longPressHandler: ((LatLng) -> Unit)? = null
     private var mapMovedListener: (() -> Unit)? = null
     private var eventsOverlay: MapEventsOverlay? = null
+    private var labelOverlay: TilesOverlay? = null
     private var appliedStyle: MapStyle? = null
 
     private val routeOverlays = mutableListOf<Polyline>()
@@ -214,6 +255,9 @@ class MapController {
 
     private fun attach(map: MapView) {
         mapView = map
+        // Yeni MapView örneğine bağlanıldığında stil/katmanlar sıfırdan uygulanmalı
+        appliedStyle = null
+        labelOverlay = null
         val receiver = object : MapEventsReceiver {
             override fun singleTapConfirmedHelper(p: GeoPoint): Boolean = false
             override fun longPressHelper(p: GeoPoint): Boolean {
@@ -230,12 +274,35 @@ class MapController {
     private fun applyStyle(map: MapView, style: MapStyle) {
         if (appliedStyle == style) return
         appliedStyle = style
+        // Önceki stilin yazı katmanını kaldır (varsa)
+        labelOverlay?.let { overlay ->
+            map.overlays.remove(overlay)
+            overlay.onDetach(map)
+        }
+        labelOverlay = null
+
         map.setTileSource(MapTiles.tileSourceFor(style))
         // Eski sürümlerden kalan koyu renk filtresi kalmasın
         map.overlayManager.tilesOverlay.setColorFilter(null)
         map.maxZoomLevel = MapTiles.maxZoomFor(style)
         if (map.zoomLevelDouble > map.maxZoomLevel) {
             map.controller.setZoom(map.maxZoomLevel)
+        }
+
+        // Koyu/açık stillerde sokak adları şeffaf "Reference" katmanından gelir;
+        // base karoların hemen üstüne, işaretlerin/rotaların altına ikinci bir TilesOverlay ekle.
+        MapTiles.labelSourceFor(style)?.let { labelSource ->
+            val provider = MapTileProviderBasic(map.context, labelSource)
+            val overlay = TilesOverlay(provider, map.context).apply {
+                loadingBackgroundColor = android.graphics.Color.TRANSPARENT
+                loadingLineColor = android.graphics.Color.TRANSPARENT
+                setHorizontalWrapEnabled(true)
+                setVerticalWrapEnabled(true)
+            }
+            val baseIndex = map.overlays.indexOf(map.overlayManager.tilesOverlay)
+            val insertAt = if (baseIndex >= 0) baseIndex + 1 else map.overlays.size
+            map.overlays.add(insertAt, overlay)
+            labelOverlay = overlay
         }
         map.invalidate()
     }

@@ -601,7 +601,7 @@ private fun MapStyleSheet(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Harita verisi © OpenStreetMap katkıcıları • koyu/açık: © CARTO • uydu: © Esri • topo: © OpenTopoMap (CC-BY-SA)",
+                text = "Harita verisi © OpenStreetMap katkıcıları • koyu/açık/uydu: © Esri, HERE, Garmin • topo: © OpenTopoMap (CC-BY-SA)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp)
